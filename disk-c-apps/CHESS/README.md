@@ -102,7 +102,7 @@ files are ignored by Git; rebuild after a fresh checkout.
 This collects the executable into this directory without installing it.
 After stopping the emulator, `./build-app.ps1` builds and installs
 `0:CHESS.COM` on C: (`disks/escape-posix.dsk`). The repository's
-`Apps/build-all.ps1` discovers this application automatically. At the CP/M
+`Apps/build-cpm-app-disks.py` discovers this application automatically. At the CP/M
 prompt, switch to C: and run `CHESS`.
 
 Input is nonblocking BDOS 6; rendering uses a game-local 2 KB unsigned-byte

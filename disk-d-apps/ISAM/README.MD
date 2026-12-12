@@ -27,7 +27,7 @@ configurations and `DXI4` indexes; create them with DOCGEN.
 
 Run `pwsh ./build-app.ps1` to build and install all three artifacts on D:
 ([disks/blank.dsk](../../../disks/blank.dsk)). `-BuildOnly` collects the files
-without changing a disk. The top-level [build script](../../build-all.ps1)
+without changing a disk. The top-level [build script](../../build-cpm-app-disks.py)
 discovers the same three-child build.
 
 ```text

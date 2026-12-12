@@ -48,10 +48,10 @@ Unavailable or out-of-range drives report `LS: invalid drive: <filespec>`.
 ## Build
 
 With `DCC_DIR` and `NTVCM_DIR` set to the DCC and NTVCM checkouts, run the
-repository build from `Apps` to build and install LS on all four disk images:
+shared build from the project root to install LS on all four disk images:
 
 ```sh
-pwsh ./build-all.ps1
+python3 Apps/build-cpm-app-disks.py -d /path/to/native/disks
 ```
 
 To build and install LS on the default C: image only, run:
