@@ -24,7 +24,7 @@ sys.path.insert(0, str(CPM))
 import build_images
 
 IMAGE = "z80-cpm:local"
-DRIVES = "ABCD"
+DRIVES = ("A", "B", "C", "D")
 
 
 def contents(file: Path) -> bytes:
@@ -38,8 +38,8 @@ def contents(file: Path) -> bytes:
     return (text + "\x1a").encode("utf-8")
 
 
-def install(workspace: Path) -> None:
-    paths = {name: workspace / "images" / f"{name}.img" for name in DRIVES}
+def install(workspace: Path, drives: str) -> None:
+    paths = {name: workspace / "images" / f"{name}.img" for name in drives}
     source = {path.name: path.read_bytes() for path in paths.values()}
     build_images.validate_disk_filesystems(source)
     result = {}
@@ -60,19 +60,19 @@ def install(workspace: Path) -> None:
         path.write_bytes(result[path.name])
 
 
-def build_disks(workspace: Path, destinations: list[Path]) -> None:
+def build_disks(workspace: Path, destinations: list[Path], drives: str) -> None:
     originals = [path.read_bytes() for path in destinations]
     for path, original in zip(destinations, originals):
         if len(original) != build_images.DISK_IMAGE_BYTES:
             raise ValueError(f"expected a 512 KiB disk image: {path}")
     images = workspace / "images"
     images.mkdir()
-    staged = [images / f"{name}.img" for name in DRIVES]
+    staged = [images / f"{name}.img" for name in drives]
     for path, original in zip(staged, originals):
         path.write_bytes(original)
 
     if all(shutil.which(tool) for tool in ("cpmcp", "cpmrm", "fsck.cpm")):
-        install(workspace)
+        install(workspace, drives)
     elif sys.platform == "darwin" and shutil.which("container"):
         if any("," in str(path) for path in (APPS, CONTAINER, workspace)):
             raise ValueError("Apple Container mount paths cannot contain commas")
@@ -95,7 +95,7 @@ def build_disks(workspace: Path, destinations: list[Path]) -> None:
     # Prepare every replacement on its destination filesystem before publishing.
     with ExitStack() as stack:
         replacements = []
-        for name, destination, path, original in zip(DRIVES, destinations, staged, originals):
+        for name, destination, path, original in zip(drives, destinations, staged, originals):
             if destination.read_bytes() != original:
                 raise ValueError(f"drive {name} changed during the build: {destination}")
             updated = path.read_bytes()
@@ -119,13 +119,20 @@ def main() -> None:
     parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     try:
+        workspace = args.workspace.resolve(strict=True)
+        # The builder creates one artifact directory per selected drive.
+        folders = sorted((workspace / "files").iterdir())
+        if not folders or any(folder.name not in DRIVES or not folder.is_dir()
+                              for folder in folders):
+            raise ValueError("expected app directories named A, B, C or D")
+        drives = "".join(folder.name for folder in folders)
         if args.worker:
-            install(args.workspace)
+            install(workspace, drives)
             return
         disks = [path.resolve(strict=True) for path in args.disks]
-        if len(disks) != 4 or len(set(disks)) != 4:
-            parser.error("expected four distinct disk images in A, B, C, D order")
-        build_disks(args.workspace.resolve(strict=True), disks)
+        if len(disks) != len(drives) or len(set(disks)) != len(drives):
+            parser.error(f"expected one distinct disk image per drive: {', '.join(drives)}")
+        build_disks(workspace, disks, drives)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"CP/M app installation failed: {error}\n")
 

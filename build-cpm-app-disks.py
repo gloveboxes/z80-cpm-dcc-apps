@@ -74,13 +74,13 @@ def members(directory, targets, ancestors=()):
     return result
 
 
-def discover(apps, assembly_only=False):
+def discover(apps, assembly_only=False, drives='ABCD'):
     jobs = []
-    for bucket in ('all', 'a', 'b', 'c', 'd'):
+    for bucket in ('all', *drives.lower()):
         root = apps / f'disk-{bucket}-apps'
         if not root.is_dir():
             raise ValueError(f'Application folder not found: {root}')
-        targets = 'ABCD' if bucket == 'all' else bucket.upper()
+        targets = drives if bucket == 'all' else bucket.upper()
         for current, dirs, files in os.walk(root):
             directory = Path(current)
             dirs[:] = sorted(d for d in dirs if not EXCLUDED.fullmatch(d))
@@ -200,7 +200,9 @@ def build_asm(job, dcc_dir, ntvcm):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('-d', '--destination', type=Path, required=True,
-                        help='directory containing the four native disk images to update')
+                        help='directory containing the native disk images to update')
+    parser.add_argument('--drive', type=str.upper, choices=(*'ABCD', 'ALL'), default='ALL',
+                        help='build and update one drive or all drives (default), including shared apps')
     parser.add_argument('--assembly-only', action='store_true')
     parser.add_argument('--list-only', action='store_true')
     parser.add_argument('--dcc-directory', type=Path, default=os.environ.get('DCC_DIR'))
@@ -211,9 +213,9 @@ def main():
         parser.add_argument(f'--disk-{drive}', type=Path)
     args = parser.parse_args()
     apps = APPS
-    jobs = discover(apps, args.assembly_only)
+    drives = 'ABCD' if args.drive == 'ALL' else args.drive
     if args.list_only:
-        for job in jobs:
+        for job in discover(apps, args.assembly_only, drives):
             print(f'{job.kind:10} {job.output:30} {job.targets:4} {job.source}')
         return
     destination = args.destination.expanduser().resolve()
@@ -221,13 +223,14 @@ def main():
         raise ValueError(f'Disk destination is not a directory: {destination}')
     names = ('drive_a_cpm63k.img', 'drive_b_bdsc.img', 'drive_c_escape.img', 'drive_d_blank.img')
     disks = []
-    for drive, name in zip('abcd', names):
-        path = (getattr(args, f'disk_{drive}') or destination / name).expanduser().resolve()
+    for drive in drives:
+        name = names['ABCD'.index(drive)]
+        path = (getattr(args, f'disk_{drive.lower()}') or destination / name).expanduser().resolve()
         if not path.is_file() or path.stat().st_size != 524288:
             raise ValueError(f'Expected an existing 512 KiB image for drive {drive.upper()}: {path}')
         disks.append(path)
-    if len(set(disks)) != 4:
-        raise ValueError('Expected four distinct disk images')
+    if len(set(disks)) != len(disks):
+        raise ValueError('Expected distinct disk images')
     dccmake = str(args.dcc_directory / ('dccmake.exe' if os.name == 'nt' else 'dccmake')) if args.dcc_directory and args.dccmake == 'dccmake' else args.dccmake
     dccmake = shutil.which(dccmake)
     ntvcm = shutil.which(args.ntvcm)
@@ -246,8 +249,8 @@ def main():
     with tempfile.TemporaryDirectory(prefix='cpm-apps-', dir=build_root) as tmp:
         workspace = Path(tmp)
         shutil.copytree(apps, workspace / 'Apps', ignore=shutil.ignore_patterns('.git'))
-        jobs = discover(workspace / 'Apps', args.assembly_only)
-        for drive in 'ABCD':
+        jobs = discover(workspace / 'Apps', args.assembly_only, drives)
+        for drive in drives:
             (workspace / 'files' / drive).mkdir(parents=True)
         start = time.monotonic()
         print(f'Building {len(jobs)} build units.', flush=True)
@@ -275,7 +278,8 @@ def main():
                     with source.open('rb') as src, (workspace / 'files' / drive / artifact.output).open('xb') as dst:
                         shutil.copyfileobj(src, dst)
         print(f'BUILD ALL PASS: {len(jobs)} build units ({int((time.monotonic()-start)*1000)} ms)', flush=True)
-        subprocess.run([sys.executable, str(APPS / 'install-cpm-apps.py'), str(workspace), *map(str, disks)], check=True)
+        subprocess.run([sys.executable, str(APPS / 'install-cpm-apps.py'),
+                        str(workspace), *map(str, disks)], check=True)
     print('CP/M application disks ready', flush=True)
 
 

@@ -12,8 +12,9 @@ python3 Apps/build-cpm-app-disks.py -d src/disks/native
 ```
 
 On Windows, use `py -3` in place of `python3`. The required `-d` option names
-the folder containing the four existing 512 KiB images. Each project updates
-its own disks.
+the folder containing the existing 512 KiB images. Append `--drive C` (for
+example) to build that drive's apps and shared apps and update only that image.
+Each project updates its own disks.
 
 The folder containing an application controls where it is installed:
 
