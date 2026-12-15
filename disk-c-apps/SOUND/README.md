@@ -19,6 +19,19 @@ Use `SOUND P=4 D=3000` to play the repeating engine preset for up to three
 seconds. `D=` accepts 1 through 65,535 milliseconds and waits until the preset
 finishes or the limit expires. It can be used with `W=1` or with `W=` omitted.
 
+Play a fixed-frequency tone by giving its frequency in hertz and duration in
+milliseconds. Both values accept 1 through 65,535. For example:
+
+```text
+SOUND F=440 D=1000
+SOUND F=2000 D=250 W=1
+```
+
+The first command returns after the tone is accepted; the second waits for it
+to finish. `W=0` and `W=FALSE` also return immediately; `W=TRUE` waits.
+The sound engine does not provide software volume or duty-cycle control.
+Adjust the speaker circuit's volume potentiometer where fitted.
+
 Build from this folder:
 
 ```sh

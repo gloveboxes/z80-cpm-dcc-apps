@@ -60,7 +60,8 @@ def install(workspace: Path, drives: str) -> None:
         path.write_bytes(result[path.name])
 
 
-def build_disks(workspace: Path, destinations: list[Path], drives: str) -> None:
+def build_disks(workspace: Path, destinations: list[Path], drives: str,
+                worker=None) -> None:
     originals = [path.read_bytes() for path in destinations]
     for path, original in zip(destinations, originals):
         if len(original) != build_images.DISK_IMAGE_BYTES:
@@ -71,7 +72,9 @@ def build_disks(workspace: Path, destinations: list[Path], drives: str) -> None:
     for path, original in zip(staged, originals):
         path.write_bytes(original)
 
-    if all(shutil.which(tool) for tool in ("cpmcp", "cpmrm", "fsck.cpm")):
+    if worker is not None:
+        worker(workspace)
+    elif all(shutil.which(tool) for tool in ("cpmcp", "cpmrm", "fsck.cpm")):
         install(workspace, drives)
     elif sys.platform == "darwin" and shutil.which("container"):
         if any("," in str(path) for path in (APPS, CONTAINER, workspace)):

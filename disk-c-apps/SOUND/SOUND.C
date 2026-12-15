@@ -284,17 +284,19 @@ static int parse_wait(const char *arg)
 
 static int usage(int status)
 {
-    printf("Usage: SOUND [HELP | LIST | P=1-%d [W=0|1|FALSE|TRUE] [D=1-65535]]\n",
+    printf("Usage: SOUND [HELP | LIST | P=1-%d [W=0|1|FALSE|TRUE] [D=1-65535]\n"
+           "             | F=1-65535 D=1-65535 [W=0|1|FALSE|TRUE]]\n",
            SND_PRESET_COUNT);
-    printf("  P = preset number\n"
+    printf("  P = preset number; F = frequency in Hz\n"
            "  W = wait for playback (default 0)\n"
-           "  D = duration limit in milliseconds (implies waiting)\n");
+           "  D = duration in milliseconds (preset limit implies waiting)\n");
     return status;
 }
 
 int main(int argc, char *argv[])
 {
     unsigned preset;
+    unsigned frequency;
     unsigned duration;
     int wait;
     int i;
@@ -308,15 +310,24 @@ int main(int argc, char *argv[])
     }
 
     preset = 0;
+    frequency = 0;
     duration = 0;
     wait = -1;
     if (argc > 1) {
         arg = argv[1];
-        if ((arg[0] != 'P' && arg[0] != 'p') || arg[1] != '=')
+        if (!arg[0] || arg[1] != '=')
             return usage(1);
-        preset = parse_number(arg + 2);
-        if (!preset || preset > SND_PRESET_COUNT)
+        if (arg[0] == 'P' || arg[0] == 'p') {
+            preset = parse_number(arg + 2);
+            if (!preset || preset > SND_PRESET_COUNT)
+                return usage(1);
+        } else if (arg[0] == 'F' || arg[0] == 'f') {
+            frequency = parse_number(arg + 2);
+            if (!frequency)
+                return usage(1);
+        } else {
             return usage(1);
+        }
 
         for (i = 2; i < argc; ++i) {
             arg = argv[i];
@@ -334,7 +345,9 @@ int main(int argc, char *argv[])
                 return usage(1);
             }
         }
-        if (duration && wait == 0) {
+        if (frequency && !duration)
+            return usage(1);
+        if (preset && duration && wait == 0) {
             printf("D= requires waiting. Use W=1 or omit W=.\n");
             return 1;
         }
@@ -344,8 +357,17 @@ int main(int argc, char *argv[])
                SOUND_PROTOCOL_VERSION, SOUND_PORT);
         return 1;
     }
-    if (!preset || duration || wait == 1)
+    if ((!preset && !frequency) || (preset && duration) || wait == 1)
         printf("Speaker engine ready; press any key to stop.\n");
+    if (frequency) {
+        int id;
+
+        printf("Tone: %u Hz for %u ms.\n", frequency, duration);
+        id = snd_tone(2, frequency, duration);
+        if (expect(id, ACCEPTED) && wait == 1)
+            wait_idle();
+        return failures != 0;
+    }
     if (preset) {
         play_preset(preset, wait == 1, duration);
         return failures != 0;
