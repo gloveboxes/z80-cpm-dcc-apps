@@ -651,7 +651,7 @@ static int read_line(char *line, int line_size) {
 static void print_help(void) {
   printf("Available commands:\n");
   printf("  /help   Show this help text\n");
-  printf("  /bye    Exit the calculator\n");
+  printf("  /quit   Exit the calculator\n");
   printf("\n");
   printf("Integers are signed 1024-bit values.\n");
   printf("\n");
@@ -711,7 +711,7 @@ int main(int argc, char *argv[]) {
     if (!read_line(line, sizeof(line))) {
       return 0;
     }
-    if (same_command(line, "/bye")) {
+    if (same_command(line, "/quit")) {
       return 0;
     }
     if (same_command(line, "/help")) {
