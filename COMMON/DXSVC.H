@@ -22,6 +22,13 @@
 #define SERVICE_GROUP_HTTP 112
 #define SERVICE_MAX_PAYLOAD 2048
 
+/* SERVICE_GROUP_UTILITY system information, returned as counted text. */
+#define SERVICE_UTILITY_SYSTEM_INFO 1
+#define SERVICE_INFO_HOSTNAME 0
+#define SERVICE_INFO_WIFI_IP 1
+#define SERVICE_INFO_DEVICE_ID 2
+#define SERVICE_INFO_Z80_CLOCK_MHZ 3
+
 /*
  * One shared transaction may be outstanding at a time.
  * Generic helpers return a byte count (0 also means COMPLETE) or a negative
@@ -94,6 +101,12 @@ int svc_get_text(int service_group, int operation, char *response,
  */
 int svc_query_text(int service_group, int operation, int selector, char *response,
                 int response_capacity);
+
+/**
+ * Return the configured Z80 run clock in whole MHz (1..999), or a negative
+ * service error. Clock holds during I/O do not change the reported rate.
+ */
+int svc_z80_clock_mhz(void);
 
 /**
  * Start or replace countdown timer_id: IDs 0..2 use duration in milliseconds

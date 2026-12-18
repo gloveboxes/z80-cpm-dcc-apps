@@ -728,6 +728,23 @@ int svc_query_text(int service_group, int operation, int selector, char *respons
     return response_length;
 }
 
+int svc_z80_clock_mhz(void)
+{
+    char text[4];
+    int length, i, mhz = 0;
+
+    length = svc_query_text(SERVICE_GROUP_UTILITY, SERVICE_UTILITY_SYSTEM_INFO,
+                            SERVICE_INFO_Z80_CLOCK_MHZ, text, sizeof(text));
+    if (length < 0)
+        return length;
+    for (i = 0; i < length; ++i) {
+        if (text[i] < '0' || text[i] > '9')
+            return io_fail_service(4);
+        mhz = mhz * 10 + (text[i] - '0');
+    }
+    return mhz ? mhz : io_fail_service(4);
+}
+
 unsigned svc_random_u16(void)
 {
     unsigned char request[1], response[2];

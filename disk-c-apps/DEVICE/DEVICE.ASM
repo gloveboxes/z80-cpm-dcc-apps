@@ -1,10 +1,10 @@
 ; ============================================================================
-; ESP32 - ESP32 Stats CLI Tool for CP/M (MAC assembly port)
+; DEVICE - system and network status for CP/M
 ; ============================================================================
 ; Prints system/network statistics via grouped utility/clock services.
 ; Plain CLI output: no screen layout, colors, or cursor control.
 ;
-; Build (CP/M):  mac esp32 / load esp32  ->  ESP32.COM
+; Build (CP/M):  mac device / load device  ->  DEVICE.COM
 ;
 ; MAC constraints: symbols unique in first 6 characters; ports in decimal.
 ; ============================================================================
@@ -12,6 +12,10 @@
 BDOS    EQU     5               ; CP/M BDOS entry point
 FCONO   EQU     2               ; console output, char in E
 FPRST   EQU     9               ; print '$'-terminated string at DE
+
+UTIL    EQU     33              ; shared utility group on ports 2/3/4
+SYSINF  EQU     1               ; system information operation
+Z80MHZ  EQU     3               ; Z80 run clock selector
 
 CR      EQU     0DH
 LF      EQU     0AH
@@ -49,7 +53,7 @@ START:  LXI     H,0             ; save CCP stack and use our own
         LXI     D,LDEVID
         CALL    FIELD
 
-        MVI     A,33            ; utilities VERSION operation
+        MVI     A,UTIL            ; utilities VERSION operation
         LXI     H,VREQ
         LXI     B,1
         CALL    SVREQ
@@ -57,10 +61,26 @@ START:  LXI     H,0             ; save CCP stack and use our own
         LXI     D,LEMU
         CALL    FIELD
 
+        MVI     A,Z80MHZ
+        CALL    INFO
+        CALL    RDSTR
+        LXI     D,LCLK
+        CALL    PSTR
+        LXI     H,BUF
+        CALL    PNUL
+        LDA     SVTYP
+        CPI     2
+        LXI     D,LMHZ
+        CZ      PSTR
+        CALL    CRLF
+
         MVI     A,32            ; clock BOOT_SECONDS operation
         LXI     H,UREQ
         LXI     B,1
         CALL    SVREQ
+        LDA     SVTYP
+        CPI     255
+        JZ      EXIT            ; uptime unavailable
         CALL    RDSTR
         CALL    CRLF
         LXI     D,MUPH
@@ -83,21 +103,27 @@ EXIT:   LHLD    OLDSP
         SPHL
         RET
 
-; -- ESP32 response helpers -------------------------------------------------
+; -- Device response helpers -------------------------------------------------
 INFO:   STA     IREQ+1
-        MVI     A,33
+        MVI     A,UTIL
         LXI     H,IREQ
         LXI     B,2
         JMP     SVREQ
 
-RDSTR:  CALL    SVTEXT          ; wire frame has already been fully drained
+RDSTR:  LDA     SVTYP
+        CPI     255
+        JNZ     RDTXT
+        LXI     H,MNA
+        MVI     B,MNALEN
+        JMP     RDCOPY
+RDTXT:  CALL    SVTEXT          ; wire frame has already been fully drained
         LHLD    SVLEN
         MOV     A,H
         ORA     A
         JNZ     SVFAIL         ; do not silently truncate a long response
         MOV     B,L
         LXI     H,SVBUF
-        LXI     D,BUF
+RDCOPY: LXI     D,BUF
 RDS1:   MOV     A,B
         ORA     A
         JZ      RDS0
@@ -253,13 +279,17 @@ CRLF:   LXI     D,MCRLF
         JMP     PSTR
 
 ; -- messages ---------------------------------------------------------------
-MHEAD:  DB      'ESP32 Stats - Altair 8800',CR,LF,'$'
+MHEAD:  DB      'Device Stats',CR,LF,'$'
 MSUB:   DB      'Onboard system and network status',CR,LF,'$'
 MSYS:   DB      'System',CR,LF,'$'
 LHOST:  DB      '  Hostname        ','$'
 LWIFI:  DB      '  WiFi IP         ','$'
 LDEVID: DB      '  Device ID       ','$'
 LEMU:   DB      '  Emulator        ','$'
+LCLK:   DB      '  Z80 clock       ','$'
+LMHZ:   DB      ' MHz','$'
+MNA:    DB      'Unavailable'
+MNALEN  EQU     $-MNA
 MUPH:   DB      'Uptime',CR,LF,'$'
 LSECS:  DB      '  Seconds         ','$'
 LHM:    DB      '  Hours:mins      ','$'
@@ -272,7 +302,7 @@ QWR:    DW      0
 REMV:   DW      0
 QANY:   DB      0
 MINV:   DB      0
-IREQ:   DB      1,0
+IREQ:   DB      SYSINF,0
 VREQ:   DB      3
 UREQ:   DB      0
 
@@ -349,8 +379,21 @@ SVLOOP: MOV     A,B
 SVDONE: MVI     M,0
         LDA     SVTYP
         CPI     255
-        JZ      SVFAIL
-        IN      2
+        JNZ     SVCHK
+        ; A missing IP or unsupported info selector must not hide other fields.
+        LHLD    SVLEN
+        DCX     H
+        MOV     A,H
+        ORA     L
+        JNZ     SVFAIL
+        LDA     SVBUF
+        CPI     4               ; invalid selector
+        JZ      SVACK
+        CPI     5               ; unavailable
+        JNZ     SVFAIL
+SVACK:  XRA     A
+        OUT     2
+SVCHK:  IN      2
         ORA     A
         JNZ     SVFAIL
 SVRET:  POP     H

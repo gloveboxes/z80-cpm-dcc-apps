@@ -288,6 +288,21 @@ int main(void)
     assert(svc_timer_active(3) == 1);
     assert(timer_outs == 1 && timer_ins == 1 && timer_writes[0] == 0x23);
 
+    prepare(2, (const unsigned char *)"30", 2);
+    assert(svc_z80_clock_mhz() == 30 && state == 0);
+    assert(group == SERVICE_GROUP_UTILITY && request_size == 2);
+    assert(request[2] == 1 && request[3] == 3);
+    prepare(2, (const unsigned char *)"26", 2);
+    assert(svc_z80_clock_mhz() == 26);
+    prepare(255, (const unsigned char *)"\5", 1);
+    assert(svc_z80_clock_mhz() == -5 && resets == 1);
+    prepare(2, (const unsigned char *)"0", 1);
+    assert(svc_z80_clock_mhz() == -4 && resets == 1);
+    prepare(2, (const unsigned char *)"3x", 2);
+    assert(svc_z80_clock_mhz() == -4 && resets == 1);
+    prepare(2, (const unsigned char *)"1234", 4);
+    assert(svc_z80_clock_mhz() == -19 && resets == 1);
+
     prepare(2, random_bytes, 2);
     assert(svc_random_u16() == 32768);
 

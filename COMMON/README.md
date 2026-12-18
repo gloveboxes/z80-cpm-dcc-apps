@@ -48,6 +48,7 @@ checks at each convenience call.
 | `svc_operation_send(service_group, operation, request, request_length, response, response_capacity)` | Streams operation followed by data without a temporary request buffer |
 | `svc_get_text(service_group, operation, response, response_capacity)` | Locally NUL-terminated text; returned length excludes NUL |
 | `svc_query_text(service_group, operation, selector, response, response_capacity)` | Text query with a one-byte selector |
+| `svc_z80_clock_mhz()` | Configured Z80 run clock in whole MHz, or a negative service error. Uses utility request `[1, 3]`. |
 | `svc_start_timer(timer_id, duration)` | Port 23 countdown: IDs 0-2 milliseconds, ID 3 whole seconds |
 | `svc_timer_active(timer_id)` | Port 23: 0 expired or 1 running |
 | `svc_random_u16()` | Full unsigned 16-bit value, including zero |
