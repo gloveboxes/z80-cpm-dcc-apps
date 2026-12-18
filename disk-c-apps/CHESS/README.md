@@ -36,8 +36,8 @@ match the board) is ignored and a new game starts. The file is written with
 CP/M BDOS sequential-record calls rather than stdio, which would add about
 6 KB of runtime to the program.
 
-The terminal bell (BEL) rings when the CPU has chosen its move and when a tip
-has been calculated.
+A 2000 Hz, 50 ms speaker pip signals that a CPU or tip search has finished.
+The game runs silently when the speaker is unavailable.
 
 The CPU and tips use the same iterative-deepening alpha-beta **minimax**
 engine, with capture/promotion move ordering, material values and positional
@@ -108,8 +108,8 @@ prompt, switch to C: and run `CHESS`.
 Input is nonblocking BDOS 6; rendering uses a game-local 2 KB unsigned-byte
 buffer drained through BIOS `CONOUT`, following
 [raw console guidance](../../COMMON/RAW-CONSOLE.md). Output does not swallow
-arrow keys or trigger Ctrl-S flow control. The only host service used is the
-shared Escape timer from [DXSVC](../../COMMON/DXSVC.H).
+arrow keys or trigger Ctrl-S flow control. [DXSVC](../../COMMON/DXSVC.H)
+provides the shared Escape timer and speaker sound API.
 
 The engine scores incrementally (make/unmake update the evaluation), skips the
 make/unmake legality test for moves that cannot expose the king, and uses

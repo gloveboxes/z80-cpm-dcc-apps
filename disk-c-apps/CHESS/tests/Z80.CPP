@@ -26,12 +26,14 @@ static std::map<std::string, unsigned> functions;
 
 static uint8_t input(uint8_t port)
 {
+    if (port == 21) return 0; /* Speaker unavailable. */
     assert(port == 23 && timer_command == 0x20);
     return timer_polls++ < 3;
 }
 
 static void out(uint8_t port, uint8_t byte)
 {
+    if (port == 21) { assert(byte == 0); return; }
     assert(port == 23);
     if (timer_bytes) {
         if (timer_bytes == 2) duration = byte;

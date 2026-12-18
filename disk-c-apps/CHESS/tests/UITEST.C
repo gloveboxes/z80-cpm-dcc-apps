@@ -1,6 +1,7 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
+#include <stdarg.h>
 
 int bios(int fn, int byte);
 int bdos(int fn, int value);
@@ -14,6 +15,21 @@ static int fake_file_bdos(int fn, void *arg);
 static unsigned char output[65536], input[256];
 static unsigned output_count, input_count, input_position;
 static int timer_active;
+static int speaker_present, sound_requests;
+
+int snd_init(void) { return speaker_present; }
+
+int snd_fx(int priority, int effect, ...)
+{
+    va_list args;
+    assert(priority == 1 && effect == SND_FX_TONE);
+    va_start(args, effect);
+    assert(va_arg(args, int) == 2000);
+    assert(va_arg(args, int) == 50);
+    va_end(args);
+    ++sound_requests;
+    return 1;
+}
 
 /* One-file in-memory CP/M disk for CHESS.SAV, with write-fault injection. */
 static unsigned char disk_data[64][128], *disk_dma;
@@ -185,7 +201,13 @@ static void gameplay_tests(void)
     reset_output();
     memcpy(before, board, sizeof(board));
     memcpy(before_history, history, sizeof(history));
+    sound_available = 1;
+    sound_requests = 0;
     show_tip();
+    assert(sound_requests == 1 && !memchr(output, '\a', output_count));
+    sound_available = 0;
+    show_tip();
+    assert(sound_requests == 1 && !memchr(output, '\a', output_count));
     assert(hint_from >= 0 && hint_to >= 0 && tip_move[0]);
     assert(memcmp(before, board, sizeof(board)) == 0);
     assert(memcmp(before_history, history, sizeof(history)) == 0);

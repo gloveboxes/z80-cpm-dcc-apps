@@ -817,6 +817,7 @@ static int cursor_square, selected_square, hint_from, hint_to;
 static unsigned char legal_targets[128];
 static int level = 1, quit_requested, game_over, promotion_pending;
 static int escape_state, wins, losses, draws;
+static int sound_available;
 static char last_move[8], tip_move[8];
 static const char *message;
 
@@ -835,10 +836,9 @@ static inline void write_byte(unsigned char byte)
     console_buffer[console_used++] = byte;
 }
 
-/* VT220 BEL: queued and sent by the next flush to signal a finished search. */
-static inline void ring_bell(void)
+static inline void search_pip(void)
 {
-    write_byte('\a');
+    if (sound_available) snd_tone(1, 2000, 50);
 }
 
 static void write_text(const char *text)
@@ -1169,7 +1169,7 @@ static void show_tip(void)
     draw_panel();
     if (!choose_tip(&m, level_depth(level))) {
         if (!quit_requested) {
-            ring_bell();
+            search_pip();
             message = engine_failed ? "ERROR: tip search failed." : "No legal tip.";
             draw_panel();
         } else {
@@ -1181,7 +1181,7 @@ static void show_tip(void)
         message = "Tip cancelled.";
         return;
     }
-    ring_bell();
+    search_pip();
     clear_selection();
     hint_from = m.from;
     hint_to = m.to;
@@ -1548,6 +1548,7 @@ int main(void)
     int action, saved = 0;
     Move m;
 
+    sound_available = snd_init();
     if (load_game()) draw_frame();
     else start_game();
     for (;;) {
@@ -1560,10 +1561,10 @@ int main(void)
             if (poll_abort()) continue;
             draw_panel();
             if (choose_move(&m, level_depth(level)) && !quit_requested) {
-                ring_bell();
+                search_pip();
                 play_move(&m);
             } else if (!quit_requested) {
-                ring_bell();
+                search_pip();
                 game_over = 1;
                 message = "ERROR: CPU search failed. N to restart or Q to quit.";
                 draw_panel();
