@@ -15,19 +15,26 @@ static int fake_file_bdos(int fn, void *arg);
 static unsigned char output[65536], input[256];
 static unsigned output_count, input_count, input_position;
 static int timer_active;
-static int speaker_present, sound_requests;
+static unsigned thinking_starts, thinking_polls, thinking_expire_after;
+static int thinking_active;
+static int speaker_present, sound_requests, progress_requests;
 
 int snd_init(void) { return speaker_present; }
 
 int snd_fx(int priority, int effect, ...)
 {
     va_list args;
+    int duration;
     assert(priority == 1 && effect == SND_FX_TONE);
     va_start(args, effect);
     assert(va_arg(args, int) == 2000);
-    assert(va_arg(args, int) == 50);
+    duration = va_arg(args, int);
     va_end(args);
-    ++sound_requests;
+    if (duration == 5) ++progress_requests;
+    else {
+        assert(duration == 50);
+        ++sound_requests;
+    }
     return 1;
 }
 
@@ -87,6 +94,13 @@ int bdos(int fn, int value)
 
 int svc_start_timer(int id, unsigned duration)
 {
+    if (id == 1) {
+        assert(duration == 10000);
+        thinking_active = 1;
+        thinking_polls = 0;
+        ++thinking_starts;
+        return 0;
+    }
     assert(id == 0 && duration == 120);
     timer_active = 3;
     return 0;
@@ -95,6 +109,12 @@ int svc_start_timer(int id, unsigned duration)
 /* Expires after a few polls so loops waiting on a lone ESC can finish. */
 int svc_timer_active(int id)
 {
+    if (id == 1) {
+        ++thinking_polls;
+        if (thinking_expire_after && thinking_polls == thinking_expire_after)
+            thinking_active = 0;
+        return thinking_active;
+    }
     assert(id == 0);
     if (timer_active) --timer_active;
     return timer_active != 0;
@@ -174,6 +194,38 @@ static void keyboard_tests(void)
     puts("CHESS arrows, Escape timeout and controls PASS");
 }
 
+static void thinking_tests(void)
+{
+    int i;
+
+    sound_available = 1;
+    queue("");
+    start_thinking();
+    assert(thinking_starts == 1 && progress_requests == 0);
+    node_count = 0;
+    nodes_until_poll = SEARCH_POLL_NODES;
+    for (i = 0; i < 49; ++i) assert(!search_tick());
+    assert(thinking_polls == 0 && progress_requests == 0);
+    assert(!search_tick() && thinking_polls == 1 && progress_requests == 0);
+    thinking_active = 0;
+    for (i = 0; i < 49; ++i) assert(!search_tick() && progress_requests == 0);
+    assert(!search_tick() && thinking_starts == 2 && progress_requests == 1);
+    thinking_active = 0;
+    for (i = 0; i < 49; ++i) assert(!search_tick() && progress_requests == 1);
+    assert(!search_tick() && thinking_starts == 3 && progress_requests == 2);
+    thinking_active = 0;
+    queue("q");
+    for (i = 0; i < 49; ++i) assert(!search_tick() && !quit_requested);
+    assert(search_tick() && quit_requested && progress_requests == 2);
+    quit_requested = search_stopped = 0;
+    sound_available = 0;
+    queue("");
+    start_thinking();
+    for (i = 0; i < 49; ++i) assert(!search_tick());
+    assert(!search_tick() && thinking_starts == 3 && progress_requests == 2);
+    puts("CHESS nonblocking thinking pips, rearm and abort PASS");
+}
+
 static void gameplay_tests(void)
 {
     static signed char before[128];
@@ -195,7 +247,13 @@ static void gameplay_tests(void)
     handle_action(KEY_UP);
     handle_action(13);
     assert(board[52] == PAWN && board[20] == 0 && side == BLACK);
+    sound_available = 1;
+    thinking_expire_after = 4;
+    progress_requests = 0;
+    start_thinking();
     assert(choose_move(&m, level_depth(level)));
+    assert(progress_requests >= 2);
+    sound_available = 0;
     play_move(&m);
     assert(side == WHITE && !game_over && !engine_failed);
     reset_output();
@@ -203,8 +261,10 @@ static void gameplay_tests(void)
     memcpy(before_history, history, sizeof(history));
     sound_available = 1;
     sound_requests = 0;
+    progress_requests = 0;
     show_tip();
-    assert(sound_requests == 1 && !memchr(output, '\a', output_count));
+    assert(progress_requests >= 2 && sound_requests == 1 && !memchr(output, '\a', output_count));
+    thinking_expire_after = 0;
     sound_available = 0;
     show_tip();
     assert(sound_requests == 1 && !memchr(output, '\a', output_count));
@@ -339,6 +399,7 @@ int main(void)
 {
     raw_console_tests();
     keyboard_tests();
+    thinking_tests();
     gameplay_tests();
     save_tests();
     return 0;

@@ -36,7 +36,10 @@ match the board) is ignored and a new game starts. The file is written with
 CP/M BDOS sequential-record calls rather than stdio, which would add about
 6 KB of runtime to the program.
 
-A 2000 Hz, 50 ms speaker pip signals that a CPU or tip search has finished.
+A 2000 Hz, 5 ms speaker pip sounds every 10 seconds during CPU and tip
+searches while calculation continues. A 2000 Hz, 50 ms pip signals that
+the search has finished. The timer and cancellation keys are checked every
+50 search nodes.
 The game runs silently when the speaker is unavailable.
 
 The CPU and tips use the same iterative-deepening alpha-beta **minimax**
@@ -145,7 +148,7 @@ It runs:
 - The actual game binary in the repository Z80 core: levels 1–3, stack usage,
   exact ANSI/numeric output, all byte values, buffer boundaries, drawing-time
   input, human/CPU turns, non-mutating tips, all four keyboard promotions,
-  Escape, replay and quit.
+  nonblocking thinking pips, Escape, replay and quit.
 - Save prompt (save, discard, resume), a save/restore round trip after real
   moves, write-failure handling and corrupt-file rejection against an
   in-memory CP/M file.

@@ -475,7 +475,7 @@ static void search_tests(void)
     choose_move(&m, 3);
     test_abort = 0;
     position_key(after);
-    check(search_stopped && node_count <= 32
+    check(search_stopped && node_count == SEARCH_POLL_NODES
           && memcmp(before, after, POSITION_BYTES) == 0,
           "search cancellation restores position");
     node_count = NODE_LIMIT - 1;

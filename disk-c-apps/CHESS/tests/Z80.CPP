@@ -21,31 +21,57 @@ static void no_out(uint8_t) {}
 static disk_controller_t disk = {no_out, no_in, no_out, no_in, no_out, no_in};
 static std::string output;
 static std::deque<uint8_t> keys;
-static unsigned timer_command, timer_bytes, duration, timer_polls;
+static unsigned timer_command, timer_bytes, duration, timer_polls[2];
+static unsigned thinking_starts, speaker_status_reads, speaker_status_index;
+static bool speaker_present;
+static std::vector<uint8_t> speaker_packet;
+static std::vector<unsigned> tones;
 static std::map<std::string, unsigned> functions;
 
 static uint8_t input(uint8_t port)
 {
-    if (port == 21) return 0; /* Speaker unavailable. */
-    assert(port == 23 && timer_command == 0x20);
-    return timer_polls++ < 3;
+    if (port == 21)
+        return speaker_present && speaker_status_index++ == 0 ? 1 : 0;
+    assert(port == 23 && (timer_command == 0x20 || timer_command == 0x21));
+    unsigned id = timer_command - 0x20;
+    return timer_polls[id]++ < (id == 0 ? 3u : 4u);
 }
 
 static void out(uint8_t port, uint8_t byte)
 {
-    if (port == 21) { assert(byte == 0); return; }
+    if (port == 21) {
+        if (!speaker_present) { assert(byte == 0); return; }
+        if (speaker_packet.empty() && byte == 0) {
+            ++speaker_status_reads;
+            speaker_status_index = 0;
+            return;
+        }
+        speaker_packet.push_back(byte);
+        assert(speaker_packet[0] == 16 || speaker_packet[0] == 17);
+        if (speaker_packet[0] == 17 && speaker_packet.size() == 2)
+            speaker_packet.clear();
+        else if (speaker_packet[0] == 16 && speaker_packet.size() == 11) {
+            assert(speaker_packet[2] == 1 && speaker_packet[6] == 1);
+            assert((unsigned(speaker_packet[7]) << 8 | speaker_packet[8]) == 2000);
+            tones.push_back(unsigned(speaker_packet[9]) << 8 | speaker_packet[10]);
+            speaker_packet.clear();
+        }
+        return;
+    }
     assert(port == 23);
     if (timer_bytes) {
         if (timer_bytes == 2) duration = byte;
         else duration |= unsigned(byte) << 8;
         if (--timer_bytes == 0) {
-            assert(duration == 120);
-            timer_polls = 0;
+            unsigned id = timer_command - 0x10;
+            assert(duration == (id == 0 ? 120u : 10000u));
+            timer_polls[id] = 0;
+            if (id == 1) ++thinking_starts;
         }
     } else {
         timer_command = byte;
-        if (byte == 0x10) timer_bytes = 2;
-        else assert(byte == 0x20);
+        if (byte == 0x10 || byte == 0x11) timer_bytes = 2;
+        else assert(byte == 0x20 || byte == 0x21);
     }
 }
 
@@ -113,7 +139,6 @@ static std::string read_file(const std::string &name)
 static void console_tests()
 {
     call("cursor", {5, 18});
-    call("color", {107});
     const std::string text = "$\r\n";
     std::memcpy(memory + 0xc000, text.c_str(), text.size() + 1);
     call("write_text", {0xc000});
@@ -124,7 +149,7 @@ static void console_tests()
     call("write_number", {0x8000});
     assert(output.empty());
     call("console_flush");
-    assert(output == "\033[5;18H\033[107m$\r\n0 32767 -32768");
+    assert(output == "\033[5;18H$\r\n0 32767 -32768");
     output.clear();
     std::string boundary(2047, '.');
     boundary += "\033[31m$-32768";
@@ -139,6 +164,13 @@ static void console_tests()
     assert(output.size() == 256);
     for (unsigned i = 0; i < 256; ++i) assert(uint8_t(output[i]) == i);
     output.clear();
+    call("start_game");
+    output.clear();
+    call("draw_cell", {0});
+    call("console_flush");
+    assert(output == "\033[20;8H\033[44m     \033[21;8H\033[44m "
+                     "\033[107m\033[30m R \033[44m \033[0m");
+    output.clear();
     puts("Z80 exact ANSI, integers, all bytes and buffer boundaries PASS");
 }
 
@@ -150,7 +182,7 @@ static void search_tests()
         assert(call("choose_move", {0xc100, uint16_t(level + 2)}, true) == 1);
         call("position_key", {0xc040});
         assert(std::memcmp(memory + 0xc000, memory + 0xc040, 35) == 0);
-        assert(call("generate_moves", {0}) == 20);
+        assert(call("generate_known", {0, 0, 0}) == 20);
         printf("Z80 level %u legal choice: %u-%u\n",
                level, memory[0xc100], memory[0xc101]);
     }
@@ -181,7 +213,7 @@ static void gameplay_tests()
         fprintf(stderr, "Missing move display, screen tail: %s\n",
                 output.substr(output.size() > 800 ? output.size() - 800 : 0).c_str());
     assert(output.find("e2-e4") != std::string::npos);
-    assert(call("generate_moves", {0}) == 20);
+    assert(call("generate_known", {0, 0, 0}) == 20);
     assert(call("choose_move", {0xc100, 2}) == 1);
     output.clear();
     call("play_move", {0xc100});
@@ -204,7 +236,7 @@ static void gameplay_tests()
     call("handle_action", {260});
     assert(output.find("Selection cancelled.") != std::string::npos);
     call("handle_action", {'N'});
-    assert(call("generate_moves", {0}) == 20);
+    assert(call("generate_known", {0, 0, 0}) == 20);
     output.clear();
     keys = {'q', 'n'};
     assert(call("main") == 0);
@@ -245,6 +277,26 @@ static void promotion_tests()
     puts("Z80 all four keyboard promotion choices PASS");
 }
 
+static void thinking_tests()
+{
+    keys = {27};
+    assert(call("confirm_quit") == 0);
+    speaker_present = true;
+    keys = {'q', 'n'};
+    assert(call("main") == 0);
+    assert(tones.empty());
+    keys = {27};
+    assert(call("confirm_quit") == 0);
+    call("start_game");
+    const unsigned status_reads = speaker_status_reads;
+    call("show_tip");
+    assert(tones.size() >= 3 && tones.back() == 50);
+    assert(thinking_starts == tones.size());
+    for (unsigned i = 0; i + 1 < tones.size(); ++i) assert(tones[i] == 5);
+    assert(speaker_status_reads == status_reads);
+    puts("Z80 10-second timer and nonblocking 2000 Hz thinking packets PASS");
+}
+
 int main(int argc, char **argv)
 {
     assert(argc == 2);
@@ -270,5 +322,6 @@ int main(int argc, char **argv)
     search_tests();
     promotion_tests();
     gameplay_tests();
+    thinking_tests();
     return 0;
 }

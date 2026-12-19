@@ -34,6 +34,7 @@
 #define KING_PENALTY 120
 #define DEVELOP_BONUS 30
 #define NODE_LIMIT 40000UL
+#define SEARCH_POLL_NODES 50
 #define POSITION_BYTES 35
 #define HISTORY_SIZE 101
 
@@ -56,6 +57,7 @@ static int first_legal_only, captures_only, gen_king, gen_in_check;
 static unsigned char history[HISTORY_SIZE][POSITION_BYTES];
 static int history_count;
 static unsigned long node_count;
+static unsigned char nodes_until_poll;
 static int killers[MAX_PLY][2], just_nulled;
 static int exclude_from = -1, exclude_to = -1, exclude_promotion;
 static int full_moves, tip_bias_on, root_in_check;
@@ -66,9 +68,9 @@ static const int ray_steps[8] = {16, -16, 1, -1, 17, 15, -15, -17};
 
 #ifdef CHESS_TEST
 static int test_abort;
-static int poll_abort(void) { return test_abort; }
+static int poll_search(void) { return test_abort; }
 #else
-static int poll_abort(void);
+static int poll_search(void);
 #endif
 
 /* Valid for any square index in -128..255, which covers every ray and step. */
@@ -360,12 +362,12 @@ static int generate_known(int ply, int mode, int in_check)
     return move_count[ply];
 }
 
-static int generate(int ply, int mode)
+static inline int generate(int ply, int mode)
 {
     return generate_known(ply, mode, attacked(kings[king_index(side)], -side));
 }
 
-static int generate_moves(int ply)
+static inline int generate_moves(int ply)
 {
     return generate(ply, GEN_ALL);
 }
@@ -501,7 +503,10 @@ static void order_moves(int ply)
 static int search_tick(void)
 {
     ++node_count;
-    if ((node_count & 31) == 0 && poll_abort()) search_stopped = 1;
+    if (--nodes_until_poll == 0) {
+        nodes_until_poll = SEARCH_POLL_NODES;
+        if (poll_search()) search_stopped = 1;
+    }
     if (node_count >= NODE_LIMIT || engine_failed) search_stopped = 1;
     return search_stopped;
 }
@@ -645,6 +650,7 @@ static int choose_move(Move *choice, int max_depth)
     Undo u;
 
     node_count = 0;
+    nodes_until_poll = SEARCH_POLL_NODES;
     search_stopped = 0;
     completed_depth = 0;
     search_score = 0;
@@ -810,6 +816,8 @@ static void new_position(void)
 #define KEY_RIGHT 259
 #define KEY_ESCAPE 260
 #define KEY_QUIT 261
+#define THINK_TIMER 1
+#define THINK_INTERVAL_MS 10000
 
 static unsigned char console_buffer[CONSOLE_BUFFER_SIZE];
 static unsigned console_used;
@@ -839,6 +847,11 @@ static inline void write_byte(unsigned char byte)
 static inline void search_pip(void)
 {
     if (sound_available) snd_tone(1, 2000, 50);
+}
+
+static void start_thinking(void)
+{
+    if (sound_available) svc_start_timer(THINK_TIMER, THINK_INTERVAL_MS);
 }
 
 static void write_text(const char *text)
@@ -894,7 +907,7 @@ static void cursor(int row, int col)
     write_byte('H');
 }
 
-static void color(int code)
+static inline void color(int code)
 {
     write_text("\033[");
     write_number(code);
@@ -1098,6 +1111,16 @@ static int poll_abort(void)
     return quit_requested;
 }
 
+static int poll_search(void)
+{
+    if (poll_abort()) return 1;
+    if (sound_available && !svc_timer_active(THINK_TIMER)) {
+        svc_start_timer(THINK_TIMER, THINK_INTERVAL_MS);
+        snd_tone(1, 2000, 5);
+    }
+    return 0;
+}
+
 static void clear_selection(void)
 {
     selected_square = hint_from = hint_to = -1;
@@ -1167,6 +1190,7 @@ static void show_tip(void)
 
     message = "Thinking about a tip... Q or ESC quits during search.";
     draw_panel();
+    start_thinking();
     if (!choose_tip(&m, level_depth(level))) {
         if (!quit_requested) {
             search_pip();
@@ -1560,6 +1584,7 @@ int main(void)
         if (side == BLACK && !game_over) {
             if (poll_abort()) continue;
             draw_panel();
+            start_thinking();
             if (choose_move(&m, level_depth(level)) && !quit_requested) {
                 search_pip();
                 play_move(&m);
