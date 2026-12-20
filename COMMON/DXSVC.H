@@ -488,3 +488,27 @@ void snd_wait(void);
  */
 int snd_event(void);
 /** @} */
+
+/* ENV text values and asynchronous Ollama model discovery.
+ * Model poll returns state 0 idle, 1 waiting, 2 ready, 3 failed, or a
+ * negative service error. text receives CSV on ready or a diagnostic on
+ * failure; truncated is set when the server returned too many models. */
+/* Distinct external prefixes are required by the CP/M linker. */
+#define svc_env_get dx_getenv
+#define svc_env_set dx_setenv
+#define svc_models_start dx_listmodels
+#define svc_models_poll dx_pollmodels
+#define svc_models_poll_buffer dx_bufmodels
+#define svc_reboot dx_reboot
+int svc_env_get(const char *key, char *value, int capacity);
+int svc_env_set(const char *key, const char *value);
+int svc_models_start(void);
+int svc_models_poll(char *text, int capacity, int *truncated);
+/* buffer holds the two-byte wire header as well as the result and NUL.
+ * At least three bytes are required. The result text replaces the header. */
+int svc_models_poll_buffer(char *buffer, int capacity, int *truncated);
+
+/* Request a disk-flushed supervisor reboot after user confirmation.
+ * Returns a negative service error if refused. Success may reset the CPU
+ * before this call returns. */
+int svc_reboot(void);

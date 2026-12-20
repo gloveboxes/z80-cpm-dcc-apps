@@ -48,6 +48,8 @@ checks at each convenience call.
 | `svc_operation_send(service_group, operation, request, request_length, response, response_capacity)` | Streams operation followed by data without a temporary request buffer |
 | `svc_get_text(service_group, operation, response, response_capacity)` | Locally NUL-terminated text; returned length excludes NUL |
 | `svc_query_text(service_group, operation, selector, response, response_capacity)` | Text query with a one-byte selector |
+| `svc_env_set(key, value)` | Streams the key and value through the shared block writer without a combined request buffer |
+| `svc_models_poll_buffer(buffer, capacity, truncated)` | Receives and removes the two-byte reply header in place; returns the model-list state or a negative error |
 | `svc_z80_clock_mhz()` | Configured Z80 run clock in whole MHz, or a negative service error. Uses utility request `[1, 3]`. |
 | `svc_start_timer(timer_id, duration)` | Port 23 countdown: IDs 0-2 milliseconds, ID 3 whole seconds |
 | `svc_timer_active(timer_id)` | Port 23: 0 expired or 1 running |
@@ -288,3 +290,10 @@ and LOAD tools remain on the supplied CP/M tools images.
 Runtime workspace is filled with nonzero bytes before testing; checks include
 ENV cache/service-buffer bounds, EDIT line-table initialization and heap/stack
 layout, and both assembly ATTN variants' full 1,216-weight conversion.
+
+DCC emits application-strip tags for the C helpers and their module objects.
+The inline assembly routines in `DXSVC.C` have explicit `@dcc.lto` blocks.
+The default `dccmake` build runs `dccrtlstrip --strip-apps` across the app
+and DXSVC, retaining reachable routines and their dependencies. Run
+`python3 -m unittest discover -s Apps/COMMON/tests -p 'test_dxsvc_strip.py' -v`
+to check stripped builds with the local DCC toolchain.

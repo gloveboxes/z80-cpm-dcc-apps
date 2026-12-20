@@ -1,6 +1,11 @@
-/* Stateless CP/M shared-service transport. */
+/* Stateless CP/M shared-service transport.
+ * DCC emits application-strip blocks for C functions and objects. The
+ * hand-written #asm routines below carry explicit @dcc.lto blocks so
+ * dccrtlstrip --strip-apps can remove them independently.
+ */
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include "DXSVC.H"
 
 int inp(unsigned port);
@@ -1177,3 +1182,73 @@ int snd_event(void)
     return (status[SND_S_EVENT_TYPE] << 8) | status[SND_S_EVENT_ID];
 }
 #endif
+
+int svc_env_get(const char *key, char *value, int capacity)
+{
+    unsigned char req[17];
+    int n, k = strlen(key);
+    if (k < 1 || k > 16 || capacity < 1) return -1;
+    req[0] = k; memcpy(req + 1, key, k);
+    n = svc_operation_send(SERVICE_GROUP_ENVIRONMENT, 2, req, k + 1, value, capacity - 1);
+    if (n < 0) { value[0] = 0; return n; }
+    value[n] = 0; return n;
+}
+
+int svc_env_set(const char *key, const char *value)
+{
+    unsigned key_length = strlen(key), value_length = strlen(value);
+    int status;
+    if (!key_length || key_length > 16 || value_length > 255) return -1;
+    status = svc_begin_request(SERVICE_GROUP_ENVIRONMENT, key_length + value_length + 4);
+    if (status < 0) return status;
+    write_request_byte(3);
+    write_request_byte(key_length);
+    io_write_request(key, key_length);
+    write_request_byte(value_length);
+    write_request_byte(0);
+    io_write_request(value, value_length);
+    return svc_finish_response(NULL, 0);
+}
+
+int svc_models_start(void)
+{
+    return svc_operation_send(SERVICE_GROUP_CHAT, 6, NULL, 0, NULL, 0);
+}
+
+int svc_models_poll_buffer(char *buffer, int capacity, int *truncated)
+{
+    int n, state;
+    if (!buffer || capacity < 3 || !truncated) return -1;
+    *truncated = 0;
+    n = svc_operation_send(SERVICE_GROUP_CHAT, 7, NULL, 0, buffer, capacity);
+    if (n < 2) {
+        buffer[0] = 0;
+        return n < 0 ? n : -19;
+    }
+    state = (unsigned char)buffer[0];
+    *truncated = (unsigned char)buffer[1];
+    n -= 2;
+    memmove(buffer, buffer + 2, n);
+    buffer[n] = 0;
+    return state;
+}
+
+int svc_models_poll(char *text, int capacity, int *truncated)
+{
+    static unsigned char response[1042];
+    int n, state;
+    if (capacity < 1 || !text || !truncated) return -1;
+    text[0] = 0; *truncated = 0;
+    n = svc_operation_send(SERVICE_GROUP_CHAT, 7, NULL, 0, response, sizeof(response));
+    if (n < 0) return n;
+    if (n < 2 || n - 2 >= capacity) return -19;
+    state = response[0]; *truncated = response[1];
+    memcpy(text, response + 2, n - 2); text[n - 2] = 0;
+    return state;
+}
+
+int svc_reboot(void)
+{
+    unsigned char confirmation = 0xa5;
+    return svc_operation_send(SERVICE_GROUP_UTILITY, 2, &confirmation, 1, NULL, 0);
+}
