@@ -30,12 +30,33 @@ static unsigned int block_handle;
 
 #define BLOCK_BYTES 4096
 
+static void put_s(const char *text)
+{
+    while (*text)
+        putchar(*text++);
+}
+
+static void put_u(const char *text, unsigned int value)
+{
+    char digits[6];
+    unsigned int i = sizeof(digits) - 1;
+    digits[i] = 0;
+    do
+        digits[--i] = (char)('0' + value % 10);
+    while (value /= 10);
+    put_s(text);
+    put_s(digits + i);
+}
+
 static void library_report_memory(void)
 {
     meminfo_t info;
     meminfo(&info);
-    printf("Bank 1 DCC heap: %u bytes capacity, %u committed, %u growth; stack: %u bytes\n",
-           info.heap_capacity, info.heap_committed, info.heap_growth, info.stack_size);
+    put_u("Bank 1 DCC heap: ", info.heap_capacity);
+    put_u(" bytes capacity, ", info.heap_committed);
+    put_u(" committed, ", info.heap_growth);
+    put_u(" growth; stack: ", info.stack_size);
+    put_s(" bytes\n");
 }
 
 unsigned int onload(void)
@@ -56,7 +77,8 @@ unsigned int onunload(void)
     meminfo(&info);
     if (info.heap_committed)
     {
-        printf("Bank 1 cleanup left %u committed heap bytes.\n", info.heap_committed);
+        put_u("Bank 1 cleanup left ", info.heap_committed);
+        put_s(" committed heap bytes.\n");
         return 0;
     }
     return 1;

@@ -3,10 +3,16 @@
 #include "BANKLIB.H"
 
 static unsigned char table[96];
-static unsigned char request[BANK_LIBRARY_REQUEST_BYTES];
-static bank_bios_info_t capabilities;
+/* The BIOS request is little-endian, like the Z80 and dcc's 16-bit words. */
+static union {
+    unsigned char bytes[BANK_LIBRARY_REQUEST_BYTES];
+    unsigned short words[BANK_LIBRARY_REQUEST_BYTES / 2];
+} request;
+#define REQUEST_WORD(offset) request.words[(offset) / 2]
+static unsigned int library_request;
+static unsigned int image_origin;
+static unsigned int export_limit;
 static unsigned char count;
-static unsigned char ready;
 static unsigned char closing;
 static unsigned int image_bytes;
 static unsigned int error_code;
@@ -16,48 +22,51 @@ static unsigned int pool_epoch;
 static unsigned int pool_resets;
 static unsigned int workspace;
 
+static union {
+    char signature[BL_SIGNATURE_MAX + 1];
+    unsigned char frame[BL_FRAME_MAX + 16];
+    struct {
+        unsigned short bytes;
+        unsigned char data[BL_FRAME_MAX + 14];
+    } call;
+} scratch;
+
+static unsigned int fail(unsigned int error)
+{
+    error_code = error;
+    return 0;
+}
+
 static unsigned int word_at(const unsigned char *p)
 {
     return p[0] | ((unsigned int)p[1] << 8);
 }
 
-static void put_word(unsigned int offset, unsigned int value)
-{
-    request[offset] = (unsigned char)value;
-    request[offset + 1] = (unsigned char)(value >> 8);
-}
-
 static void begin_request(unsigned int action)
 {
-    memset(request, 0, sizeof(request));
-    put_word(0, sizeof(request));
-    put_word(2, 1);
-    put_word(4, action);
+    memset(&request, 0, sizeof(request));
+    REQUEST_WORD(0) = sizeof(request);
+    REQUEST_WORD(2) = 1;
+    REQUEST_WORD(4) = action;
 }
 
 /* Map a rejected library request to its BL_* reason. */
 static unsigned int accepted(unsigned int result)
 {
+    static const unsigned char reasons[] = {
+        BL_ABI, BL_ABI, BL_ARGUMENT, BL_ARGUMENT, BL_MEMORY, BL_ABI,
+        BL_DISPATCH, BL_FORMAT, BL_IO, BL_STALE, BL_EXHAUSTED
+    };
     if (result)
         return 1;
-    switch (bank_bios_last_error())
-    {
-    case BANK_BIOS_ARGUMENT:
-    case BANK_BIOS_HANDLE: error_code = BL_ARGUMENT; break;
-    case BANK_BIOS_MEMORY: error_code = BL_MEMORY; break;
-    case BANK_BIOS_DISPATCH: error_code = BL_DISPATCH; break;
-    case BANK_BIOS_FORMAT: error_code = BL_FORMAT; break;
-    case BANK_BIOS_IO: error_code = BL_IO; break;
-    case BANK_BIOS_STALE: error_code = BL_STALE; break;
-    case BANK_BIOS_EXHAUSTED: error_code = BL_EXHAUSTED; break;
-    default: error_code = BL_ABI; break;
-    }
+    result = bank_bios_last_error();
+    error_code = result < sizeof(reasons) ? reasons[result] : BL_ABI;
     return 0;
 }
 
 static unsigned int service(void)
 {
-    return accepted(bank_bios_library_control(capabilities.library_request, request));
+    return accepted(bank_bios_library_control(library_request, request.bytes));
 }
 
 static unsigned int query(void)
@@ -66,22 +75,25 @@ static unsigned int query(void)
     return service();
 }
 
-static unsigned int live(void)
+/* RESET may have reassigned the workspace address to another owner. */
+static unsigned int current_pool(void)
 {
     if (!query())
         return 0;
-    if (word_at(request + 30) != pool_epoch)
+    if (REQUEST_WORD(30) != pool_epoch)
     {
-        /* RESET may have reassigned the same address to another owner. */
         workspace = 0;
-        error_code = BL_STALE;
-        return 0;
+        return fail(BL_STALE);
     }
-    if (!word_at(request + 16) || word_at(request + 8) != generation)
-    {
-        error_code = BL_STALE;
+    return 1;
+}
+
+static unsigned int live(void)
+{
+    if (!current_pool())
         return 0;
-    }
+    if (!REQUEST_WORD(16) || REQUEST_WORD(8) != generation)
+        return fail(BL_STALE);
     return 1;
 }
 
@@ -89,19 +101,10 @@ static unsigned int release_workspace(void)
 {
     if (!workspace)
         return 1;
-    if (!query())
+    if (!current_pool())
         return 0;
-    if (word_at(request + 30) != pool_epoch)
-    {
-        workspace = 0;
-        error_code = BL_STALE;
-        return 0;
-    }
     if (!bank_bios_free(workspace))
-    {
-        error_code = BL_CLEANUP;
-        return 0;
-    }
+        return fail(BL_CLEANUP);
     workspace = 0;
     return 1;
 }
@@ -125,17 +128,14 @@ unsigned int bank_library_last_error(void)
 unsigned int bank_library_check(void)
 {
     error_code = BL_OK;
-    if (!ready || !workspace)
-    {
-        error_code = BL_ARGUMENT;
-        return 0;
-    }
+    if (!count || !workspace)
+        return fail(BL_ARGUMENT);
     return live();
 }
 
 unsigned int bank_library_export_count(void)
 {
-    return ready ? count : 0;
+    return count;
 }
 
 static int find(const char *name)
@@ -159,11 +159,8 @@ static int find(const char *name)
 unsigned int bank_library_export_name(unsigned int index, char *name)
 {
     error_code = BL_OK;
-    if (!ready || !name || index >= count)
-    {
-        error_code = BL_ARGUMENT;
-        return 0;
-    }
+    if (!count || !name || index >= count)
+        return fail(BL_ARGUMENT);
     memcpy(name, table + index * 12, 8);
     name[8] = 0;
     return 1;
@@ -173,102 +170,73 @@ static unsigned int read_signature(unsigned int index, char *signature,
                                    unsigned int capacity)
 {
     unsigned char block[16];
-    unsigned int offset, position, amount, i;
+    unsigned int offset, i;
     offset = word_at(table + index * 12 + 10);
-    position = 0;
-    while (offset < image_bytes && position < capacity)
+    for (;;)
     {
-        amount = image_bytes - offset;
-        if (amount > sizeof(block))
-            amount = sizeof(block);
         /* Transfers are rounded to BIOS bursts; inspect only image bytes. */
-        if (!bank_bios_read(capabilities.image_origin + offset, block, sizeof(block)))
+        if (offset < image_bytes &&
+            !bank_bios_read(image_origin + offset, block, sizeof(block)))
+            return fail(BL_IO);
+        for (i = 0; i < sizeof(block); ++i)
         {
-            error_code = BL_IO;
-            return 0;
-        }
-        for (i = 0; i < amount && position < capacity; ++i)
-        {
-            signature[position++] = block[i];
-            if (!block[i])
+            if (offset++ >= image_bytes || !capacity--)
+                return fail(BL_BOUNDS);
+            if (!(*signature++ = (char)block[i]))
                 return 1;
         }
-        offset += amount;
     }
-    error_code = BL_BOUNDS;
-    return 0;
 }
 
 unsigned int bank_library_export_signature(unsigned int index, char *signature, unsigned int capacity)
 {
     error_code = BL_OK;
-    if (!ready || !signature || index >= count ||
+    if (!count || !signature || index >= count ||
         !capacity || capacity > BL_SIGNATURE_MAX + 1)
-    {
-        error_code = BL_ARGUMENT;
-        return 0;
-    }
+        return fail(BL_ARGUMENT);
     return read_signature(index, signature, capacity);
 }
 
+/* Success leaves error_code unchanged, preserving the caller's reason. */
 static unsigned int invalidate(void)
 {
-    unsigned int result, saved_error;
-    ready = 0;
+    unsigned int result;
     count = 0;
     begin_request(BANK_LIBRARY_INVALIDATE);
     result = service();
-    saved_error = error_code;
-    if (!release_workspace())
-        result = 0;
-    if (!result)
-        error_code = BL_CLEANUP;
-    else
-        error_code = saved_error;
-    return result;
+    if (!release_workspace() || !result)
+        return fail(BL_CLEANUP);
+    return 1;
 }
 
 static unsigned int prepare(const char *signature, void *frame,
                             unsigned int bytes)
 {
     error_code = BL_OK;
-    if (!ready || !signature || !frame)
-    {
-        error_code = BL_ARGUMENT;
-        return 0;
-    }
+    if (!count || !signature || !frame)
+        return fail(BL_ARGUMENT);
     /* RESET may have reassigned the frame's address to another owner. The
      * SDK counts its resets in bank 0, so this check stays in bank 0; the
      * resident dispatcher validates generation and epoch. */
     if (bank_bios_reset_count != pool_resets)
         workspace = 0;
     if (!workspace)
-    {
-        error_code = BL_STALE;
-        return 0;
-    }
+        return fail(BL_STALE);
     if (!bytes || bytes > BL_FRAME_MAX)
-    {
-        error_code = BL_BOUNDS;
-        return 0;
-    }
+        return fail(BL_BOUNDS);
     if (serial >= 65534U && (!closing || serial == 65535U))
-    {
-        error_code = BL_EXHAUSTED;
-        return 0;
-    }
+        return fail(BL_EXHAUSTED);
     return 1;
 }
 
 static unsigned int resolve(const char *name, const char *signature)
 {
-    static char actual[BL_SIGNATURE_MAX + 1];
     int index = find(name);
     if (index < 0)
         error_code = BL_ARGUMENT;
-    else if (!read_signature((unsigned int)index, actual, sizeof(actual)))
+    else if (!read_signature((unsigned int)index, scratch.signature, sizeof(scratch.signature)))
         return 0;
-    else if (strcmp(actual, signature))
+    else if (strcmp(scratch.signature, signature))
         error_code = BL_SIGNATURE;
     else
         return (unsigned int)index + 1;
@@ -277,44 +245,26 @@ static unsigned int resolve(const char *name, const char *signature)
 
 static unsigned int invoke(unsigned int index, void *frame, unsigned int bytes)
 {
-    static unsigned char block[BL_FRAME_MAX + 16];
     unsigned int size = (bytes + 17U) & 0xFFF0U;
     ++serial;
     begin_request(BANK_LIBRARY_INVOKE);
-    put_word(8, generation);
-    put_word(10, index - 1);
-    put_word(12, workspace);
-    put_word(14, serial);
-    put_word(30, pool_epoch);
-    block[0] = (unsigned char)bytes;
-    block[1] = (unsigned char)(bytes >> 8);
-    memcpy(block + 2, frame, bytes);
-    memset(block + bytes + 2, 0, size - bytes - 2);
-    if (!bank_bios_write(workspace, block, size))
-    {
-        error_code = BL_IO;
-        return 0;
-    }
+    REQUEST_WORD(8) = generation;
+    REQUEST_WORD(10) = index - 1;
+    REQUEST_WORD(12) = workspace;
+    REQUEST_WORD(14) = serial;
+    REQUEST_WORD(30) = pool_epoch;
+    memset(&scratch, 0, size);
+    scratch.call.bytes = bytes;
+    memcpy(scratch.call.data, frame, bytes);
+    if (!bank_bios_write(workspace, scratch.frame, size))
+        return fail(BL_IO);
     /* CALL results return in the frame; its status returns from the gateway. */
-    if (!accepted(bank_bios_library_invoke(capabilities.library_request, request)))
+    if (!accepted(bank_bios_library_invoke(library_request, request.bytes)))
         return 0;
-    if (!bank_bios_read(workspace, block, size))
-    {
-        error_code = BL_IO;
-        return 0;
-    }
-    memcpy(frame, block + 2, bytes);
+    if (!bank_bios_read(workspace, scratch.frame, size))
+        return fail(BL_IO);
+    memcpy(frame, scratch.call.data, bytes);
     return 1;
-}
-
-unsigned int bank_library_call(const char *name, const char *signature,
-                               void *frame, unsigned int bytes)
-{
-    unsigned int index;
-    if (!prepare(signature, frame, bytes))
-        return 0;
-    index = resolve(name, signature);
-    return index ? invoke(index, frame, bytes) : 0;
 }
 
 unsigned int bank_library_call_bound(bank_library_binding_t *binding,
@@ -322,10 +272,7 @@ unsigned int bank_library_call_bound(bank_library_binding_t *binding,
                                      void *frame, unsigned int bytes)
 {
     if (!binding || !name)
-    {
-        error_code = BL_ARGUMENT;
-        return 0;
-    }
+        return fail(BL_ARGUMENT);
     if (!prepare(signature, frame, bytes))
         return 0;
     if (!binding->index || binding->generation != generation)
@@ -336,84 +283,80 @@ unsigned int bank_library_call_bound(bank_library_binding_t *binding,
             return 0;
     }
     if (binding->index > count)
-    {
-        error_code = BL_ARGUMENT;
-        return 0;
-    }
+        return fail(BL_ARGUMENT);
     return invoke(binding->index, frame, bytes);
+}
+
+unsigned int bank_library_call(const char *name, const char *signature,
+                               void *frame, unsigned int bytes)
+{
+    bank_library_binding_t binding;
+    binding.index = 0;
+    return bank_library_call_bound(&binding, name, signature, frame, bytes);
 }
 
 static unsigned int lifecycle(const char *name)
 {
-    unsigned char frame[2];
+    unsigned short result = 0;
     if (find(name) < 0)
         return 1;
-    memset(frame, 0, sizeof(frame));
-    if (!bank_library_call(name, "u16()", frame, sizeof(frame)))
+    if (!bank_library_call(name, "u16()", &result, sizeof(result)))
         return 0;
-    if (word_at(frame) != 1)
-    {
-        error_code = BL_LIFECYCLE;
-        return 0;
-    }
+    if (result != 1)
+        return fail(BL_LIFECYCLE);
     return 1;
 }
 
-static unsigned int make_fcb(const char *filename, unsigned char *fcb)
+/* Build the LOAD FCB in the idle transfer scratch. */
+static unsigned int make_fcb(const char *filename)
 {
-    unsigned int i, position, length;
+    static const char *p;
+    const char *suffix;
+    unsigned char *name;
     unsigned char c;
     if (!filename)
         return 0;
-    memset(fcb, 0, 48);
-    memset(fcb + 1, ' ', 11);
-    position = 0;
-    if (filename[0] && filename[1] == ':')
+    p = filename;
+    memset(scratch.frame, 0, 48);
+    memset(scratch.frame + 1, ' ', 8);
+    memcpy(scratch.frame + 9, "LIB", 3);
+    if (p[0] && p[1] == ':')
     {
-        c = upper(filename[0]);
-        if (c < 'A' || c > 'D')
+        c = (unsigned char)(upper(p[0]) - 'A');
+        if (c > 3)
             return 0;
-        fcb[0] = c - 'A' + 1;
-        position = 2;
+        scratch.frame[0] = c + 1;
+        p += 2;
     }
-    length = 0;
-    while ((c = upper(filename[position])) != 0 && c != '.')
+    name = scratch.frame + 1;
+    while ((c = upper(*p)) != 0 && c != '.')
     {
-        if (length == 8 || !((c >= 'A' && c <= 'Z') ||
-            (c >= '0' && c <= '9') || c == '_'))
+        if (name == scratch.frame + 9 || !((unsigned char)(c - 'A') < 26 ||
+            (unsigned char)(c - '0') < 10 || c == '_'))
             return 0;
-        fcb[1 + length++] = c;
-        ++position;
+        *name++ = c;
+        ++p;
     }
-    if (!length)
+    if (name == scratch.frame + 1)
         return 0;
     if (c == '.')
     {
-        ++position;
-        for (i = 0; i < 3; ++i)
-        {
-            c = upper(filename[position]);
-            if (c != (unsigned char)"LIB"[i])
+        for (suffix = "LIB"; *suffix; ++suffix)
+            if (upper(*++p) != (unsigned char)*suffix)
                 return 0;
-            ++position;
-        }
-        if (filename[position])
+        if (p[1])
             return 0;
     }
-    memcpy(fcb + 9, "LIB", 3);
     return 1;
 }
 
 unsigned int bank_library_open(const char *filename)
 {
-    unsigned char fcb[48];
-    unsigned int saved_error;
     error_code = BL_OK;
-    if (ready || workspace || !make_fcb(filename, fcb))
-    {
-        error_code = BL_ARGUMENT;
-        return 0;
-    }
+    if (count || workspace || !make_fcb(filename))
+        return fail(BL_ARGUMENT);
+    /* The export table is unused until LOAD, so it holds the BIOS record. */
+#define capabilities (*(bank_bios_info_t *)table)
     if (bank_bios_version() != BMBIOS_ABI || !bank_bios_query(&capabilities) ||
         capabilities.bytes != 48 || capabilities.revision != 1 ||
         capabilities.abi != BMBIOS_ABI ||
@@ -423,97 +366,68 @@ unsigned int bank_library_open(const char *filename)
         capabilities.frame_bytes != BL_FRAME_MAX ||
         capabilities.signature_bytes != BL_SIGNATURE_MAX ||
         !capabilities.export_count || capabilities.export_count > 8)
-    {
-        error_code = BL_ABI;
-        return 0;
-    }
+        return fail(BL_ABI);
+    library_request = capabilities.library_request;
+    image_origin = capabilities.image_origin;
+    export_limit = capabilities.export_count;
+#undef capabilities
     if (!query())
         return 0;
-    pool_epoch = word_at(request + 30);
+    pool_epoch = REQUEST_WORD(30);
     pool_resets = bank_bios_reset_count;
     workspace = bank_bios_allocate(BL_FRAME_MAX + 16);
     if (!workspace)
-    {
-        error_code = BL_MEMORY;
-        return 0;
-    }
-    if (!bank_bios_write(workspace, fcb, sizeof(fcb)))
-    {
-        error_code = BL_IO;
-        saved_error = error_code;
-        if (release_workspace())
-            error_code = saved_error;
-        else
-            error_code = BL_CLEANUP;
-        return 0;
-    }
+        return fail(BL_MEMORY);
+    if (!bank_bios_write(workspace, scratch.frame, 48))
+        return fail(release_workspace() ? BL_IO : BL_CLEANUP);
     begin_request(BANK_LIBRARY_LOAD);
-    put_word(12, workspace);
+    REQUEST_WORD(12) = workspace;
     if (!service())
         goto failed;
-    generation = word_at(request + 8);
-    count = (unsigned char)word_at(request + 18);
-    image_bytes = word_at(request + 22);
-    if (!word_at(request + 16) || !count ||
-        word_at(request + 18) > capabilities.export_count ||
-        word_at(request + 20) != 12 ||
+    generation = REQUEST_WORD(8);
+    image_bytes = REQUEST_WORD(22);
+    if (!REQUEST_WORD(16) || !REQUEST_WORD(18) ||
+        REQUEST_WORD(18) > export_limit ||
+        REQUEST_WORD(20) != 12 ||
         !image_bytes)
         error_code = BL_FORMAT;
-    else if (!bank_bios_read(word_at(request + 24), table, sizeof(table)))
+    else if (!bank_bios_read(REQUEST_WORD(24), table, sizeof(table)))
         error_code = BL_IO;
     else
     {
-        ready = 1;
+        count = (unsigned char)REQUEST_WORD(18);
         if (lifecycle("ONLOAD"))
             return 1;
     }
 failed:
-    saved_error = error_code;
-    if (invalidate())
-        error_code = saved_error;
+    invalidate();
     return 0;
 }
 
 unsigned int bank_library_close(void)
 {
-    unsigned int result, saved_error;
+    unsigned int result;
     error_code = BL_OK;
-    if (!ready && !workspace)
-    {
-        error_code = BL_ARGUMENT;
-        return 0;
-    }
-    if (!ready)
+    if (!count && !workspace)
+        return fail(BL_ARGUMENT);
+    if (!count)
         return invalidate();
     if (!live())
     {
-        saved_error = error_code;
-        if (saved_error != BL_STALE)
+        if (error_code != BL_STALE)
             return 0;
-        if (word_at(request + 8) == generation)
-        {
-            if (!invalidate())
-                return 0;
-        }
+        if (REQUEST_WORD(8) == generation)
+            invalidate();
         else
         {
-            ready = 0;
             count = 0;
             if (!release_workspace())
-            {
                 error_code = BL_CLEANUP;
-                return 0;
-            }
         }
-        error_code = saved_error;
         return 0;
     }
     closing = 1;
     result = lifecycle("ONUNLOAD");
     closing = 0;
-    saved_error = error_code;
-    if (!invalidate())
-        return 0;
-    error_code = saved_error;
-    return result;
+    return invalidate() && result;
 }
