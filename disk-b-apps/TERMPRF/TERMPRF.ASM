@@ -1,5 +1,5 @@
 ; altair-z80 standalone
-; TERMPERF - terminal output throughput test.
+; TERMPRF - terminal output throughput test.
 ;
 ; Prints the same lines as this MBASIC program, as fast as the console takes
 ; them:
@@ -7,7 +7,7 @@
 ;   20 PRINT "The quick brown fox jumps over the lazy dog #";I
 ;   30 NEXT I
 ;
-; TERMPERF N=n prints n lines, 0 to n-1 (n is 1-999999999); without an
+; TERMPRF N=n prints n lines, 0 to n-1 (n is 1-999999999); without an
 ; argument it prints the 100000001 lines of the BASIC loop.
 ;
 ; Characters go straight to BIOS CONOUT, so the run measures the BIOS,
@@ -437,7 +437,7 @@ CHARS:  db 0,0,0,0,0,0,0,0
 MS:     db 0,0,0,0
 K10:    db 10,0,0,0
 K1000:  db 0E8h,3,0,0
-MUSAGE: db 'Usage: TERMPERF [N=lines]  (1-999999999)',13,10,0
+MUSAGE: db 'Usage: TERMPRF [N=lines]  (1-999999999)',13,10,0
 MLINES: db 13,10,'Lines: ',0
 MCHARS: db 13,10,'Characters: ',0
 MTIME:  db 13,10,'Elapsed: ',0
