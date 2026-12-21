@@ -22,5 +22,9 @@ int main(void) {
     assert(valid(8, "metric") && !valid(8, "kelvin"));
     assert(valid(9, "AEST-10") && valid(9, "EST5EDT,M3.2.0/2,M11.1.0/2"));
     assert(!valid(9, "bad zone") && !valid(9, "nonsense") && !valid(9, "UTC99"));
+    assert(FIELD_COUNT == 11);
+    assert(!strcmp(fields[10].key, "HTTP_BASE_URL") && fields[10].limit == 255);
+    assert(valid(10, "https://raw.githubusercontent.com/AzureSphereCloudEnabledAltair8800/RetroGames/refs/heads/main/"));
+    assert(valid(10, "not a validated URL"));
     return 0;
 }

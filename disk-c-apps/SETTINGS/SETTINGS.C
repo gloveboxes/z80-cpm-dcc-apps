@@ -19,8 +19,10 @@ static const struct field fields[] = {
     {"OWM_KEY", "OpenWeatherMap API key", 40, 1},
     {"OWM_LOCATION", "Weather location", 64, 0},
     {"OWM_UNITS", "Weather units", 12, 0},
-    {"TZ", "Timezone", 255, 0}
+    {"TZ", "Timezone", 255, 0},
+    {"HTTP_BASE_URL", "FT server base URL", 255, 0}
 };
+enum { FIELD_COUNT = sizeof(fields) / sizeof(fields[0]) };
 static char line[257], value[256], models[1042];
 static const char *const weather_units[] = {"metric", "imperial", "standard"};
 enum { WEATHER_UNIT_COUNT = sizeof(weather_units) / sizeof(weather_units[0]) };
@@ -409,16 +411,16 @@ int main(void)
     say_line("System settings");
     for (;;) {
         say_line("\nSelect a setting:");
-        for (i = 0; i < 10; ++i) sayf("%d. %s\n", i + 1, fields[i].label);
-        say_line("11. Reboot system\n0. Exit");
+        for (i = 0; i < FIELD_COUNT; ++i) sayf("%d. %s\n", i + 1, fields[i].label);
+        sayf("%d. Reboot system\n0. Exit\n", FIELD_COUNT + 1);
         say("> ");
         if (!read_line(2, 0)) continue;
         choice = menu_number(line);
         if (choice < 0) continue;
         if (!choice) break;
         if (choice == 4) choose_model();
-        else if (choice == 11) { if (reboot_system()) return 0; }
-        else if (choice >= 1 && choice <= 10) edit(choice - 1);
+        else if (choice == FIELD_COUNT + 1) { if (reboot_system()) return 0; }
+        else if (choice >= 1 && choice <= FIELD_COUNT) edit(choice - 1);
     }
     say_line("Wi-Fi changes take effect after reboot.");
     return 0;
