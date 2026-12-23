@@ -810,14 +810,14 @@ static void draw_frame(void)
     write_text("1/2/3 Level  N New Game  ESC Cancel selection / Save & Quit");
     for (r = 5; r <= 22; ++r) {
         cursor(r, 6);
-        color((r / 2 & 1) ? 47 : 100);
+        color(44);
         write_text("  ");
         cursor(r, 48);
         write_text("  \033[0m");
     }
     for (c = 0; c < 44; ++c) {
         cursor(5, 6 + c);
-        color((c / 2 & 1) ? 47 : 100);
+        color(44);
         write_byte(' ');
         cursor(22, 6 + c);
         write_byte(' ');
