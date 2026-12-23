@@ -8,22 +8,9 @@
 
 int bdos(int function, int argument);
 int bios(int function, int argument);
-static FILE *test_fopen(const char *name, const char *mode);
-static size_t test_fread(void *ptr, size_t size, size_t count, FILE *file);
-static size_t test_fwrite(const void *ptr, size_t size, size_t count, FILE *file);
-static int test_fclose(FILE *file);
-
-#define fopen test_fopen
-#define fread test_fread
-#define fwrite test_fwrite
-#define fclose test_fclose
 #define main game_main
 #include "../2048.C"
 #undef main
-#undef fopen
-#undef fread
-#undef fwrite
-#undef fclose
 
 static unsigned char output[8192];
 static unsigned output_used;
@@ -34,7 +21,8 @@ static unsigned random_count, random_pos;
 static unsigned timer_starts;
 static int timer_active_value;
 static int last_snd_effect, last_snd_priority, snd_fx_calls;
-static int file_open, file_failure;
+static char env_value[32];
+static int env_get_error, env_set_error, env_set_calls, env_diagnostics;
 
 int bios(int function, int argument)
 {
@@ -51,32 +39,32 @@ int bdos(int function, int argument)
     return key_position < key_count ? keys[key_position++] : 0;
 }
 
-static FILE *test_fopen(const char *name, const char *mode)
+int svc_error_output(int enabled)
 {
-    FILE *file;
-    if (file_failure == 1) return NULL;
-    file = fopen(name, mode);
-    if (file) ++file_open;
-    return file;
+    int previous = env_diagnostics;
+    env_diagnostics = enabled;
+    return previous;
 }
 
-static size_t test_fread(void *ptr, size_t size, size_t count, FILE *file)
+int svc_env_get(const char *key, char *value, int capacity)
 {
-    if (file_failure == 2) return 0;
-    return fread(ptr, size, count, file);
+    size_t length;
+    assert(strcmp(key, BEST_ENV_KEY) == 0 && env_diagnostics == 0);
+    if (env_get_error) return env_get_error;
+    length = strlen(env_value);
+    if (length >= (size_t)capacity) return -19;
+    memcpy(value, env_value, length + 1);
+    return (int)length;
 }
 
-static size_t test_fwrite(const void *ptr, size_t size, size_t count, FILE *file)
+int svc_env_set(const char *key, const char *value)
 {
-    if (file_failure == 3) return 0;
-    return fwrite(ptr, size, count, file);
-}
-
-static int test_fclose(FILE *file)
-{
-    int result = fclose(file);
-    --file_open;
-    return file_failure == 4 ? EOF : result;
+    assert(strcmp(key, BEST_ENV_KEY) == 0 && env_diagnostics == 0);
+    ++env_set_calls;
+    if (env_set_error) return env_set_error;
+    assert(strlen(value) < sizeof env_value);
+    strcpy(env_value, value);
+    return 0;
 }
 
 int svc_start_timer(int id, unsigned duration)
@@ -123,7 +111,12 @@ static void reset_test(void)
     timer_starts = 0;
     timer_active_value = 1;
     last_snd_effect = last_snd_priority = snd_fx_calls = 0;
-    file_open = file_failure = 0;
+    env_value[0] = 0;
+    env_get_error = -20;
+    env_set_error = env_set_calls = 0;
+    env_diagnostics = 1;
+    saved_best = 0;
+    best_storage_ready = 0;
     memset(board, 0, CELL_COUNT);
     memset(rendered, 0, CELL_COUNT);
     score = best = 0;
@@ -411,38 +404,38 @@ static void test_quit_confirmation(void)
     assert(handle_action(read_action()) == 1);
 }
 
-static void test_best_file(void)
+static void test_best_environment(void)
 {
-    FILE *file;
-    unsigned char record[128];
-
     reset_test();
-    remove("2048.BST");
-    assert(best_load() == 0);
+    assert(best_load() == 0 && best_storage_ready && env_diagnostics == 1);
+    assert(best_save() == 1 && env_set_calls == 0);
     score = 9020;
     quit();
-    assert(!file_open);
-    file = fopen("2048.BST", "rb");
-    assert(file && fread(record, 1, sizeof record, file) == sizeof record);
-    assert(fclose(file) == 0);
-    assert(record[0] == 'B' && record[1] == 1);
-    assert(record[2] == 0x3c && record[3] == 0x23);
+    assert(strcmp(env_value, "9020") == 0 && env_set_calls == 1);
+    assert(env_diagnostics == 1);
     best = score = 0;
-    assert(best_load() == 1 && best == 9020 && !file_open);
+    env_get_error = 0;
+    assert(best_load() == 1 && best == 9020 && saved_best == 9020);
+    assert(best_save() == 1 && env_set_calls == 1);
     best = 12345;
-    assert(best_save() == 1 && !file_open);
+    env_set_error = -18;
+    assert(best_save() == 0 && saved_best == 9020 && env_diagnostics == 1);
+    env_set_error = 0;
+    assert(best_save() == 1 && strcmp(env_value, "12345") == 0);
     best = 0;
     assert(best_load() == 1 && best == 12345);
-    file_failure = 1;
-    assert(best_load() == 0 && best_save() == 0 && !file_open);
-    file_failure = 2;
-    assert(best_load() == 0 && !file_open);
-    file_failure = 3;
-    assert(best_save() == 0 && !file_open);
-    file_failure = 4;
-    assert(best_save() == 0 && !file_open);
-    file_failure = 0;
-    assert(remove("2048.BST") == 0);
+    strcpy(env_value, "4294967295");
+    assert(best_load() == 1 && best == 4294967295ul);
+    strcpy(env_value, "4294967296");
+    assert(best_load() == -1 && !best_storage_ready);
+    best = 20;
+    assert(best_save() == 0 && strcmp(env_value, "4294967296") == 0);
+    strcpy(env_value, "123x");
+    assert(best_load() == -1 && !best_storage_ready);
+    strcpy(env_value, "12345678901");
+    assert(best_load() == -1 && !best_storage_ready);
+    env_get_error = -17;
+    assert(best_load() == -1 && !best_storage_ready && env_diagnostics == 1);
 }
 
 static void test_buffer(void)
@@ -516,7 +509,7 @@ int main(void)
     test_ui();
     test_input();
     test_quit_confirmation();
-    test_best_file();
+    test_best_environment();
     test_buffer();
     test_sound();
     printf("2048 tests: 0 failures\n");

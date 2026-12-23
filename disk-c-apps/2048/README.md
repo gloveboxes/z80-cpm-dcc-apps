@@ -29,8 +29,8 @@ Random tile placement uses `svc_random_u16()` and the Escape timer uses
 timer 0 from `../../COMMON/DXSVC.C`. The host must provide ROMLESS-SVC/1
 on ports 2/3/4; plain `ntvcm` has no service backend, so live play is
 verified on the Apple container or hardware, not under bare `ntvcm`.
-The best score is stored in `2048.BST` (magic header plus little-endian
-32-bit score) using the DCC runtime file streams.
+The best score is stored as decimal text in the persistent supervisor ENV
+variable `GAME_2048_BEST`. The game saves only when the best score increases.
 
 ## Build
 
@@ -49,6 +49,6 @@ node tests/regression.mjs /tmp/2048-regression "$DCC_DIR" "$NTVCM_DIR"
 The regression builds the `.COM`, checks that code, static storage and the
 1024-byte stack fit CP/M memory, and runs `tests/test_2048.c` against the
 real game source with mocked BDOS/BIOS/DXSVC/sound: slide and merge
-rules in all directions, spawn, undo, input handling, best-score file
-handling, buffer bounds and sound. A target fixture also saves a score and
-loads it in a second CP/M invocation.
+rules in all directions, spawn, undo, input handling, best-score ENV
+handling, buffer bounds and sound. A target fixture also checks score
+conversion using a simulated ENV service.

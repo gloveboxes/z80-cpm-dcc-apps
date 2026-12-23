@@ -52,14 +52,12 @@ run(path.join(dcc, 'dccmake'), [
     'dcc-output=BSTTEST', `dcc-build-dir=${fixtureBuild}`,
 ], app);
 const fixtureRun = fs.mkdtempSync(path.join(work, 'best-fixture-run-'));
-const fixture = path.join(fixtureBuild, 'BSTTEST.COM');
 try {
-    assert.match(run(path.join(ntvcm, 'ntvcm'), [fixture], fixtureRun),
-        /PASS: best score saved/);
-    assert.match(run(path.join(ntvcm, 'ntvcm'), [fixture], fixtureRun),
-        /PASS: best score restored/);
+    assert.match(run(path.join(ntvcm, 'ntvcm'),
+        [path.join(fixtureBuild, 'BSTTEST.COM')], fixtureRun),
+        /PASS: ENV score conversion/);
 } finally {
     fs.rmSync(fixtureRun, { recursive: true, force: true });
 }
-console.log('2048 target persistence: save and relaunch PASS');
+console.log('2048 target ENV score conversion PASS');
 console.log(`2048 regression PASS: ${fs.statSync(executable).size} byte COM; disk images untouched`);

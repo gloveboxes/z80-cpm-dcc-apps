@@ -1,6 +1,5 @@
 #include <stdbool.h>
 #include <stdint.h>
-#include <stdio.h>
 #include <string.h>
 
 #include "../../COMMON/DXSVC.H"
@@ -199,7 +198,8 @@ static unsigned console_used;
 
 static uint8_t board[CELL_COUNT];
 static uint8_t rendered[CELL_COUNT];
-static unsigned long score, best;
+static unsigned long score, best, saved_best;
+static int best_storage_ready;
 static unsigned max_exp;
 static unsigned moves;
 static int game_over, won_announced, escape_state, quit_pending;
@@ -426,47 +426,61 @@ static void play_confirm(void)
     if (sound_available) snd_preset(1, SND_MENU_CONFIRM);
 }
 
-/* Best-score file: one 128-byte record, magic 'B', version 1, then a
- * little-endian 32-bit best score. */
-static unsigned char best_record[128];
+/* Scores use decimal text in the persistent supervisor environment. */
+#define BEST_ENV_KEY "GAME_2048_BEST"
+#define ENV_NOT_FOUND (-20)
 
 static int best_load(void)
 {
-    FILE *file;
-    size_t count;
-    int close_result;
+    char value[11];
+    unsigned long parsed;
+    int length, previous, i;
 
-    file = fopen("2048.BST", "rb");
-    if (!file) return 0;
-    count = fread(best_record, 1, sizeof(best_record), file);
-    close_result = fclose(file);
-    if (count != sizeof(best_record) || close_result != 0) return 0;
-    if (best_record[0] != 'B' || best_record[1] != 1) return 0;
-    best = (unsigned long)best_record[2]
-        | ((unsigned long)best_record[3] << 8)
-        | ((unsigned long)best_record[4] << 16)
-        | ((unsigned long)best_record[5] << 24);
+    best_storage_ready = 0;
+    saved_best = 0;
+    previous = svc_error_output(0);
+    length = svc_env_get(BEST_ENV_KEY, value, sizeof(value));
+    svc_error_output(previous);
+    if (length == ENV_NOT_FOUND) {
+        best_storage_ready = 1;
+        return 0;
+    }
+    if (length <= 0 || length > 10) return -1;
+    parsed = 0;
+    for (i = 0; i < length; ++i) {
+        unsigned digit;
+        if (value[i] < '0' || value[i] > '9') return -1;
+        digit = (unsigned)(value[i] - '0');
+        if (parsed > 429496729ul ||
+            (parsed == 429496729ul && digit > 5)) return -1;
+        parsed = parsed * 10ul + digit;
+    }
+    best = saved_best = parsed;
+    best_storage_ready = 1;
     return 1;
 }
 
 static int best_save(void)
 {
-    FILE *file;
-    size_t count;
-    int close_result;
+    char value[11];
+    unsigned long remaining;
+    int index, previous, result;
 
-    memset(best_record, 0, sizeof(best_record));
-    best_record[0] = 'B';
-    best_record[1] = 1;
-    best_record[2] = (unsigned char)(best & 0xffu);
-    best_record[3] = (unsigned char)((best >> 8) & 0xffu);
-    best_record[4] = (unsigned char)((best >> 16) & 0xffu);
-    best_record[5] = (unsigned char)((best >> 24) & 0xffu);
-    file = fopen("2048.BST", "wb");
-    if (!file) return 0;
-    count = fwrite(best_record, 1, sizeof(best_record), file);
-    close_result = fclose(file);
-    return count == sizeof(best_record) && close_result == 0;
+    if (!best_storage_ready) return 0;
+    if (best <= saved_best) return 1;
+    index = 10;
+    value[index] = 0;
+    remaining = best;
+    do {
+        value[--index] = '0' + (int)(remaining % 10ul);
+        remaining /= 10ul;
+    } while (remaining);
+    previous = svc_error_output(0);
+    result = svc_env_set(BEST_ENV_KEY, value + index);
+    svc_error_output(previous);
+    if (result < 0) return 0;
+    saved_best = best;
+    return 1;
 }
 
 static int read_action(void)
@@ -532,7 +546,8 @@ static void handle_move(int direction)
             game_over = 1;
             message = "GAME OVER - R restart, Q quit.";
             play_game_over();
-            best_save();
+            if (!best_save())
+                message = "GAME OVER - Best score not saved. R restart, Q quit.";
         }
         draw_board_diff();
         draw_panel();
@@ -571,9 +586,11 @@ static void handle_restart(void)
 static void quit(void)
 {
     if (score > best) best = score;
-    best_save();
     move_cursor(29, 3);
-    write_text("\033[0m\033[?25hThanks for playing 2048!\r\n");
+    if (!best_save())
+        write_text("\033[0m\033[?25hBest score not saved.\r\n");
+    else
+        write_text("\033[0m\033[?25hThanks for playing 2048!\r\n");
     console_flush();
 }
 
@@ -621,9 +638,10 @@ int main(void)
 {
     int action;
 
-    best_load();
+    action = best_load();
     sound_available = snd_init();
     start_game();
+    if (action < 0) message = "Best score unavailable; it will not be saved.";
     draw_full();
     for (;;) {
         action = read_action();
