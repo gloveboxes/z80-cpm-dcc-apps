@@ -8,12 +8,22 @@
 
 int bdos(int function, int argument);
 int bios(int function, int argument);
-int best_file_bdos(int function, void *arg);
+static FILE *test_fopen(const char *name, const char *mode);
+static size_t test_fread(void *ptr, size_t size, size_t count, FILE *file);
+static size_t test_fwrite(const void *ptr, size_t size, size_t count, FILE *file);
+static int test_fclose(FILE *file);
 
-#define BEST_FILE_BDOS best_file_bdos
+#define fopen test_fopen
+#define fread test_fread
+#define fwrite test_fwrite
+#define fclose test_fclose
 #define main game_main
 #include "../2048.C"
 #undef main
+#undef fopen
+#undef fread
+#undef fwrite
+#undef fclose
 
 static unsigned char output[8192];
 static unsigned output_used;
@@ -24,9 +34,7 @@ static unsigned random_count, random_pos;
 static unsigned timer_starts;
 static int timer_active_value;
 static int last_snd_effect, last_snd_priority, snd_fx_calls;
-static unsigned char file_record[128];
-static unsigned char *dma_ptr;
-static int file_exists;
+static int file_open, file_failure;
 
 int bios(int function, int argument)
 {
@@ -43,35 +51,32 @@ int bdos(int function, int argument)
     return key_position < key_count ? keys[key_position++] : 0;
 }
 
-int best_file_bdos(int function, void *arg)
+static FILE *test_fopen(const char *name, const char *mode)
 {
-    if (function == 15) return file_exists ? 0 : 255;
-    if (function == 16) return 0;
-    if (function == 19) {
-        int result = file_exists ? 0 : 255;
-        file_exists = 0;
-        return result;
-    }
-    if (function == 20) {
-        if (!file_exists || !dma_ptr) return 255;
-        memcpy(dma_ptr, file_record, 128);
-        return 0;
-    }
-    if (function == 21) {
-        if (!file_exists || !dma_ptr) return 255;
-        memcpy(file_record, dma_ptr, 128);
-        return 0;
-    }
-    if (function == 22) {
-        file_exists = 1;
-        return 0;
-    }
-    if (function == 26) {
-        dma_ptr = (unsigned char *)arg;
-        return 0;
-    }
-    assert(0 && "unexpected file function");
-    return 255;
+    FILE *file;
+    if (file_failure == 1) return NULL;
+    file = fopen(name, mode);
+    if (file) ++file_open;
+    return file;
+}
+
+static size_t test_fread(void *ptr, size_t size, size_t count, FILE *file)
+{
+    if (file_failure == 2) return 0;
+    return fread(ptr, size, count, file);
+}
+
+static size_t test_fwrite(const void *ptr, size_t size, size_t count, FILE *file)
+{
+    if (file_failure == 3) return 0;
+    return fwrite(ptr, size, count, file);
+}
+
+static int test_fclose(FILE *file)
+{
+    int result = fclose(file);
+    --file_open;
+    return file_failure == 4 ? EOF : result;
 }
 
 int svc_start_timer(int id, unsigned duration)
@@ -118,14 +123,12 @@ static void reset_test(void)
     timer_starts = 0;
     timer_active_value = 1;
     last_snd_effect = last_snd_priority = snd_fx_calls = 0;
-    memset(file_record, 0, sizeof file_record);
-    dma_ptr = NULL;
-    file_exists = 0;
+    file_open = file_failure = 0;
     memset(board, 0, CELL_COUNT);
     memset(rendered, 0, CELL_COUNT);
     score = best = 0;
     max_exp = moves = 0;
-    game_over = won_announced = escape_state = 0;
+    game_over = won_announced = escape_state = quit_pending = 0;
     undo_stack.count = 0;
     undo_stack.head = 0;
     message = "Your move.";
@@ -374,25 +377,72 @@ static void test_input(void)
     assert(read_action() == 27);
 }
 
+static void test_quit_confirmation(void)
+{
+    uint8_t before[CELL_COUNT];
+
+    reset_test();
+    board[1] = 1;
+    memcpy(before, board, CELL_COUNT);
+    score = 42;
+    message = "No move that way.";
+    feed_key('q');
+    assert(handle_action(read_action()) == 0 && quit_pending);
+    expect_output_contains("Quit game? Y yes, N or Esc cancel.");
+    assert(handle_action('Q') == 0 && quit_pending);
+    assert(handle_action(DIR_LEFT) == 0 && quit_pending);
+    assert(memcmp(before, board, CELL_COUNT) == 0 && score == 42);
+    feed_key('n');
+    assert(handle_action(read_action()) == 0 && !quit_pending);
+    assert(strcmp(message, "No move that way.") == 0);
+
+    game_over = 1;
+    message = "GAME OVER - R restart, Q quit.";
+    feed_key(27);
+    assert(read_action() == 0);
+    timer_active_value = 0;
+    assert(handle_action(read_action()) == 0 && quit_pending);
+    feed_key(27);
+    assert(read_action() == 0);
+    assert(handle_action(read_action()) == 0 && !quit_pending);
+    assert(game_over && strcmp(message, "GAME OVER - R restart, Q quit.") == 0);
+    assert(handle_action('Q') == 0 && quit_pending);
+    feed_key('y');
+    assert(handle_action(read_action()) == 1);
+}
+
 static void test_best_file(void)
 {
-    reset_test();
-    best = 99;
-    assert(best_save() == 1 && file_exists);
-    file_exists = 1;
-    file_record[0] = 'B';
-    file_record[1] = 1;
-    file_record[2] = 0xd2;
-    file_record[3] = 0x04;
-    assert(best_load() == 1);
-    assert(best == 1234u);
+    FILE *file;
+    unsigned char record[128];
 
-    best = 4321;
-    assert(best_save() == 1);
-    assert(file_record[2] == 0xe1);
-    assert(file_record[3] == 0x10);
-    assert(file_record[4] == 0);
-    assert(file_record[5] == 0);
+    reset_test();
+    remove("2048.BST");
+    assert(best_load() == 0);
+    score = 9020;
+    quit();
+    assert(!file_open);
+    file = fopen("2048.BST", "rb");
+    assert(file && fread(record, 1, sizeof record, file) == sizeof record);
+    assert(fclose(file) == 0);
+    assert(record[0] == 'B' && record[1] == 1);
+    assert(record[2] == 0x3c && record[3] == 0x23);
+    best = score = 0;
+    assert(best_load() == 1 && best == 9020 && !file_open);
+    best = 12345;
+    assert(best_save() == 1 && !file_open);
+    best = 0;
+    assert(best_load() == 1 && best == 12345);
+    file_failure = 1;
+    assert(best_load() == 0 && best_save() == 0 && !file_open);
+    file_failure = 2;
+    assert(best_load() == 0 && !file_open);
+    file_failure = 3;
+    assert(best_save() == 0 && !file_open);
+    file_failure = 4;
+    assert(best_save() == 0 && !file_open);
+    file_failure = 0;
+    assert(remove("2048.BST") == 0);
 }
 
 static void test_buffer(void)
@@ -465,6 +515,7 @@ int main(void)
     test_max_tracking();
     test_ui();
     test_input();
+    test_quit_confirmation();
     test_best_file();
     test_buffer();
     test_sound();

@@ -1,5 +1,6 @@
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "../../COMMON/DXSVC.H"
@@ -201,9 +202,9 @@ static uint8_t rendered[CELL_COUNT];
 static unsigned long score, best;
 static unsigned max_exp;
 static unsigned moves;
-static int game_over, won_announced, escape_state;
+static int game_over, won_announced, escape_state, quit_pending;
 static UndoStack undo_stack;
-static const char *message;
+static const char *message, *message_before_quit;
 static int sound_available;
 
 static const uint8_t tile_colors[] = {
@@ -394,6 +395,7 @@ static void start_game(void)
     moves = 0;
     game_over = 0;
     won_announced = 0;
+    quit_pending = 0;
     undo_stack.head = 0;
     undo_stack.count = 0;
     message = "Your move.";
@@ -426,29 +428,19 @@ static void play_confirm(void)
 
 /* Best-score file: one 128-byte record, magic 'B', version 1, then a
  * little-endian 32-bit best score. */
-static unsigned char best_fcb[36];
 static unsigned char best_record[128];
-
-static void best_reset(void)
-{
-    memset(best_fcb, 0, sizeof(best_fcb));
-    memcpy(best_fcb + 1, "2048    BST", 11);
-}
-
-#ifndef BEST_FILE_BDOS
-static int file_bdos(int fn, void *arg)
-{
-    return bdos(fn, (int)arg) & 255;
-}
-#define BEST_FILE_BDOS file_bdos
-#endif
 
 static int best_load(void)
 {
-    if (BEST_FILE_BDOS(15, best_fcb)) return 0;
-    if (BEST_FILE_BDOS(26, best_record)) return 0;
-    if (BEST_FILE_BDOS(20, best_fcb)) return 0;
-    if (BEST_FILE_BDOS(16, best_fcb)) return 0;
+    FILE *file;
+    size_t count;
+    int close_result;
+
+    file = fopen("2048.BST", "rb");
+    if (!file) return 0;
+    count = fread(best_record, 1, sizeof(best_record), file);
+    close_result = fclose(file);
+    if (count != sizeof(best_record) || close_result != 0) return 0;
     if (best_record[0] != 'B' || best_record[1] != 1) return 0;
     best = (unsigned long)best_record[2]
         | ((unsigned long)best_record[3] << 8)
@@ -459,6 +451,10 @@ static int best_load(void)
 
 static int best_save(void)
 {
+    FILE *file;
+    size_t count;
+    int close_result;
+
     memset(best_record, 0, sizeof(best_record));
     best_record[0] = 'B';
     best_record[1] = 1;
@@ -466,11 +462,11 @@ static int best_save(void)
     best_record[3] = (unsigned char)((best >> 8) & 0xffu);
     best_record[4] = (unsigned char)((best >> 16) & 0xffu);
     best_record[5] = (unsigned char)((best >> 24) & 0xffu);
-    BEST_FILE_BDOS(19, best_fcb);
-    if (BEST_FILE_BDOS(22, best_fcb)) return 0;
-    if (BEST_FILE_BDOS(26, best_record)) return 0;
-    if (BEST_FILE_BDOS(21, best_fcb)) return 0;
-    return BEST_FILE_BDOS(16, best_fcb) == 0;
+    file = fopen("2048.BST", "wb");
+    if (!file) return 0;
+    count = fwrite(best_record, 1, sizeof(best_record), file);
+    close_result = fclose(file);
+    return count == sizeof(best_record) && close_result == 0;
 }
 
 static int read_action(void)
@@ -581,37 +577,57 @@ static void quit(void)
     console_flush();
 }
 
+/* Return 1 only after an explicit confirmation. */
+static int handle_action(int action)
+{
+    if (quit_pending) {
+        if (action == 'Y') return 1;
+        if (action == 'N' || action == 27) {
+            quit_pending = 0;
+            message = message_before_quit;
+            draw_panel();
+            console_flush();
+        }
+        return 0;
+    }
+    if (action == DIR_UP) handle_move(DIR_UP);
+    else if (action == DIR_DOWN) handle_move(DIR_DOWN);
+    else if (action == DIR_LEFT) handle_move(DIR_LEFT);
+    else if (action == DIR_RIGHT) handle_move(DIR_RIGHT);
+    else if (action == 'W') handle_move(DIR_UP);
+    else if (action == 'A') handle_move(DIR_LEFT);
+    else if (action == 'S') handle_move(DIR_DOWN);
+    else if (action == 'D') handle_move(DIR_RIGHT);
+    else if (action == 'H') handle_move(DIR_LEFT);
+    else if (action == 'J') handle_move(DIR_DOWN);
+    else if (action == 'K') handle_move(DIR_UP);
+    else if (action == 'L') handle_move(DIR_RIGHT);
+    else if (action == 'U') handle_undo();
+    else if (action == 'R') handle_restart();
+    else if (action == '?') {
+        message = "Arrows/HJKL/WASD move. U undo, R restart, Q quit.";
+        draw_full();
+    } else if (action == 'Q' || action == 27) {
+        quit_pending = 1;
+        message_before_quit = message;
+        message = "Quit game? Y yes, N or Esc cancel.";
+        draw_panel();
+        console_flush();
+    }
+    return 0;
+}
+
 int main(void)
 {
     int action;
 
-    best_reset();
     best_load();
     sound_available = snd_init();
     start_game();
     draw_full();
     for (;;) {
         action = read_action();
-        if (!action) continue;
-        if (action == DIR_UP) handle_move(DIR_UP);
-        else if (action == DIR_DOWN) handle_move(DIR_DOWN);
-        else if (action == DIR_LEFT) handle_move(DIR_LEFT);
-        else if (action == DIR_RIGHT) handle_move(DIR_RIGHT);
-        else if (action == 'W') handle_move(DIR_UP);
-        else if (action == 'A') handle_move(DIR_LEFT);
-        else if (action == 'S') handle_move(DIR_DOWN);
-        else if (action == 'D') handle_move(DIR_RIGHT);
-        else if (action == 'H') handle_move(DIR_LEFT);
-        else if (action == 'J') handle_move(DIR_DOWN);
-        else if (action == 'K') handle_move(DIR_UP);
-        else if (action == 'L') handle_move(DIR_RIGHT);
-        else if (action == 'U') handle_undo();
-        else if (action == 'R') handle_restart();
-        else if (action == '?') {
-            message = "Arrows/HJKL/WASD move. U undo, R restart, Q quit.";
-            draw_full();
-        }
-        else if (action == 'Q' || action == 27) {
+        if (action && handle_action(action)) {
             quit();
             break;
         }

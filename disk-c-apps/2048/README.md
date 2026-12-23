@@ -9,9 +9,10 @@ single-pass operations with no temporary board copy. The game continues past
 
 - Arrow keys, `HJKL`, or `WASD` slide the board.
 - `U` undoes the last move (64-move history).
-- `R` restarts; `?` shows help; `Q` quits.
-- Lone `Escape` (after a 120 ms timer) quits; `Escape` plus `A/B/C/D`
-  is an arrow-key sequence.
+- `R` restarts; `?` shows help.
+- `Q` or a lone `Escape` requests to quit. Press `Y` to confirm, or `N` or
+  `Escape` to continue. Lone `Escape` is recognised after a 120 ms timer;
+  ANSI arrow-key sequences also begin with `Escape`.
 
 ## Display and performance
 
@@ -29,7 +30,7 @@ timer 0 from `../../COMMON/DXSVC.C`. The host must provide ROMLESS-SVC/1
 on ports 2/3/4; plain `ntvcm` has no service backend, so live play is
 verified on the Apple container or hardware, not under bare `ntvcm`.
 The best score is stored in `2048.BST` (magic header plus little-endian
-32-bit score) using BDOS file functions.
+32-bit score) using the DCC runtime file streams.
 
 ## Build
 
@@ -49,4 +50,5 @@ The regression builds the `.COM`, checks that code, static storage and the
 1024-byte stack fit CP/M memory, and runs `tests/test_2048.c` against the
 real game source with mocked BDOS/BIOS/DXSVC/sound: slide and merge
 rules in all directions, spawn, undo, input handling, best-score file
-handling, buffer bounds and sound.
+handling, buffer bounds and sound. A target fixture also saves a score and
+loads it in a second CP/M invocation.

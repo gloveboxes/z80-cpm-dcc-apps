@@ -40,5 +40,26 @@ run(process.env.CC ?? 'cc', ['-x', 'c', '-std=c11', '-O2',
     '-Wall', '-Wextra', '-Werror', '-Wstrict-prototypes',
     '-fsanitize=address,undefined', path.join(here, 'test_2048.c'),
     '-o', testExecutable]);
-console.log(run(testExecutable, []).trim());
+const hostRun = fs.mkdtempSync(path.join(work, 'host-run-'));
+try {
+    console.log(run(testExecutable, [], hostRun).trim());
+} finally {
+    fs.rmSync(hostRun, { recursive: true, force: true });
+}
+const fixtureBuild = path.join(work, 'best-fixture-build');
+run(path.join(dcc, 'dccmake'), [
+    'dcc-input=tests/BSTTEST.C, ../../COMMON/DXSVC.C',
+    'dcc-output=BSTTEST', `dcc-build-dir=${fixtureBuild}`,
+], app);
+const fixtureRun = fs.mkdtempSync(path.join(work, 'best-fixture-run-'));
+const fixture = path.join(fixtureBuild, 'BSTTEST.COM');
+try {
+    assert.match(run(path.join(ntvcm, 'ntvcm'), [fixture], fixtureRun),
+        /PASS: best score saved/);
+    assert.match(run(path.join(ntvcm, 'ntvcm'), [fixture], fixtureRun),
+        /PASS: best score restored/);
+} finally {
+    fs.rmSync(fixtureRun, { recursive: true, force: true });
+}
+console.log('2048 target persistence: save and relaunch PASS');
 console.log(`2048 regression PASS: ${fs.statSync(executable).size} byte COM; disk images untouched`);
