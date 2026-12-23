@@ -310,9 +310,9 @@ static void draw_cell(int row, int column)
               exponent < 20 ? 6 : exponent < 24 ? 7 :
               exponent < 27 ? 8 : exponent < 30 ? 9 : 10;
     left = (10 - digits) / 2;
+    write_color(color, exponent == 0 || exponent >= 6 ? 255 : 234);
     for (line = 0; line < 5; ++line) {
         move_cursor(4 + row * 6 + line, 3 + column * 11);
-        write_color(color, exponent == 0 || exponent >= 6 ? 255 : 234);
         if (line != 2 || !exponent) {
             for (pad = 0; pad < 10; ++pad) put_byte(' ');
         } else {
@@ -320,8 +320,8 @@ static void draw_cell(int row, int column)
             write_unsigned_long(tile_value(exponent));
             for (pad = 0; pad < 10 - left - digits; ++pad) put_byte(' ');
         }
-        reset_color();
     }
+    reset_color();
 }
 
 static void draw_board_diff(void)

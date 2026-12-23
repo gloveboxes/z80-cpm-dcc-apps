@@ -314,22 +314,25 @@ static void test_ui(void)
     board[0] = 17;
     draw_cell(0, 0);
     console_flush();
-    expect_output_contains("  131072  \033[0m");
-    expect_output_contains("\033[4;3H");
-    expect_output_contains("\033[5;3H");
-    expect_output_contains("\033[6;3H");
-    expect_output_contains("\033[7;3H");
-    expect_output_contains("\033[8;3H");
+    const char *expected_tile =
+        "\033[48;5;88;38;5;255m"
+        "\033[4;3H          "
+        "\033[5;3H          "
+        "\033[6;3H  131072  "
+        "\033[7;3H          "
+        "\033[8;3H          \033[0m";
+    assert(output_used == strlen(expected_tile));
+    assert(memcmp(output, expected_tile, output_used) == 0);
     output_used = 0;
     board[0] = 16;
     draw_cell(0, 0);
     console_flush();
-    expect_output_contains("  65536   \033[0m");
+    expect_output_contains("\033[6;3H  65536   \033[7;3H");
     output_used = 0;
     board[0] = 18;
     draw_cell(0, 0);
     console_flush();
-    expect_output_contains("  262144  \033[0m");
+    expect_output_contains("\033[6;3H  262144  \033[7;3H");
     output_used = 0;
     message = "Short.";
     draw_panel();

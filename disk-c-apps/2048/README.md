@@ -19,7 +19,8 @@ single-pass operations with no temporary board copy. The game continues past
 Tiles are rendered as coloured numeric cells in a nonblocking raw-console
 buffer drained with `bios(4, byte)` (BDOS function 6 input, `0xff`).
 Only cells whose exponent changed are redrawn, so a move costs one
-incremental update plus one spawn. Sound is minimal: a merge tone, a
+incremental update plus one spawn. Each five-row tile sets its colours
+once and resets them after its final row. Sound is minimal: a merge tone, a
 fanfare on reaching 2048, and game-over / cancel / confirm presets,
 guarded by `snd_init()`.
 
