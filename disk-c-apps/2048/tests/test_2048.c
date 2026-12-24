@@ -301,6 +301,9 @@ static void test_ui(void)
     expect_output_contains("HOW TO PLAY");
 
     output_used = 0;
+    draw_panel();
+    console_flush();
+    assert(output_used == 0);
     handle_move(DIR_RIGHT);
     assert(score == 4u);
     assert(board[3] == 2 && board[0] == 1);
@@ -339,11 +342,13 @@ static void test_ui(void)
     console_flush();
     expect_output_contains("\033[KShort.");
 
+    output_used = 0;
     feed_key('?');
     assert(read_action() == '?');
-    message = "Arrows/HJKL/WASD move. U undo, R restart, Q quit.";
-    draw_full();
-    expect_output_contains("2048");
+    assert(handle_action('?') == 0);
+    expect_output_contains("\033[28;3H\033[KArrows/HJKL/WASD");
+    assert(strstr((const char *)output, "\033[2J") == NULL);
+    assert(strstr((const char *)output, "Score:") == NULL);
 
     feed_key('r');
     assert(read_action() == 'R');

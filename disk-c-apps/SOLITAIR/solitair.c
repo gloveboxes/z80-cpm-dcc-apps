@@ -42,6 +42,7 @@ struct UndoStep {
 };
 
 extern int bdos(int func, int val);
+extern int bios(int func, int val);
 
 static const char *const ranks[] = {
     "A", "2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K"
@@ -58,7 +59,8 @@ static int tip_target;
 static bool tip_draw;
 static char tip_text[75];
 static const char *message;
-static char console_buffer[4096];
+static unsigned char console_buffer[4096];
+static unsigned console_used;
 static uint32_t shuffle_state;
 static bool sound_available, sound_enabled;
 
@@ -728,9 +730,44 @@ static void find_tip(void)
     }
 }
 
-static inline void cursor(int row, int col)
+static void console_flush(void)
 {
-    printf("\033[%d;%dH", row, col);
+    for (unsigned i = 0; i < console_used; i++)
+        bios(4, console_buffer[i]);
+    console_used = 0;
+}
+
+static inline void write_byte(unsigned char byte)
+{
+    if (console_used == sizeof(console_buffer))
+        console_flush();
+    console_buffer[console_used++] = byte;
+}
+
+static void write_text(const char *text)
+{
+    while (*text) {
+        unsigned char byte = (unsigned char)*text++;
+        write_byte(byte);
+    }
+}
+
+static void write_decimal(int value, bool padded)
+{
+    if (value >= 10)
+        write_byte('0' + value / 10);
+    else if (padded)
+        write_byte(' ');
+    write_byte('0' + value % 10);
+}
+
+static void cursor(int row, int col)
+{
+    write_text("\033[");
+    write_decimal(row, false);
+    write_byte(';');
+    write_decimal(col, false);
+    write_byte('H');
 }
 
 enum CardPart {
@@ -742,8 +779,21 @@ enum TipMark {
 };
 
 enum {
-    CARD_LEFT = 6, CARD_STEP = 10, TOP_CARD_ROW = 2, TABLEAU_ROW = 8, STATUS_ROW = 29
+    CARD_LEFT = 6, CARD_STEP = 10, TOP_CARD_ROW = 2, TABLEAU_ROW = 8, STATUS_ROW = 29,
+    CARD_WIDTH = 9, CARD_UNDRAWN = 253
 };
+
+struct CardView {
+    Card card;
+    unsigned char style;
+};
+
+static struct CardView shown_upper[STOCK + 1];
+static struct CardView shown_lines[COLS][COLUMN_SIZE + 2];
+static Card shown_caps[COLS];
+static unsigned char shown_rows[COLS];
+static int shown_stock, shown_waste, shown_home, shown_sound;
+static char shown_message[sizeof(tip_text)];
 
 #define FELT "\033[37;42m\033[38;2;153;177;156;48;2;38;73;60m"
 #define BACK_COLORS "\033[37;42m\033[38;2;140;156;135;48;2;79;98;83m"
@@ -772,19 +822,19 @@ static inline enum TipMark tip_mark(int pile, int index, bool destination)
 static inline void face_color(Card card)
 {
     if (card == BACK)
-        fputs(BACK_COLORS, stdout);
+        write_text(BACK_COLORS);
     else if (card == EMPTY)
-        fputs(FELT, stdout);
+        write_text(FELT);
     else
-        fputs(red(card) ? RED_FACE : BLACK_FACE, stdout);
+        write_text(red(card) ? RED_FACE : BLACK_FACE);
 }
 
 static inline void edge_color(Card card, bool selected, enum TipMark mark)
 {
     if (selected)
-        fputs(SELECT_EDGE, stdout);
+        write_text(SELECT_EDGE);
     else if (mark != NO_TIP_MARK)
-        fputs(TIP_EDGE, stdout);
+        write_text(TIP_EDGE);
     else
         face_color(card);
 }
@@ -793,9 +843,9 @@ static inline void card_cap(Card card, int label)
 {
     /* Digits and capital letters have the same glyphs in both sets. */
     face_color(card);
-    fputs(VT_GRAPHICS "lqqq", stdout);
-    putchar(label);
-    fputs("qqqk" VT_ASCII, stdout);
+    write_text(VT_GRAPHICS "lqqq");
+    write_byte(label);
+    write_text("qqqk" VT_ASCII);
 }
 
 static void card_line(Card card, enum CardPart part, bool selected, enum TipMark mark)
@@ -807,41 +857,41 @@ static void card_line(Card card, enum CardPart part, bool selected, enum TipMark
 
     edge_color(card, selected, mark);
     if (part == CARD_BASE) {
-        fputs(VT_GRAPHICS "mqqqqqqqj" VT_ASCII, stdout);
+        write_text(VT_GRAPHICS "mqqqqqqqj" VT_ASCII);
     } else {
-        fputs(VT_GRAPHICS "x" VT_ASCII, stdout);
+        write_text(VT_GRAPHICS "x" VT_ASCII);
         if (highlighted)
             face_color(card);
 
         if (card == BACK) {
-            fputs(part == CARD_FRONT ? VT_GRAPHICS " qqqq " VT_ASCII
-                                     : VT_GRAPHICS "   `   " VT_ASCII, stdout);
+            write_text(part == CARD_FRONT ? VT_GRAPHICS " qqqq " VT_ASCII
+                                     : VT_GRAPHICS "   `   " VT_ASCII);
         } else if (card == EMPTY) {
-            fputs(part == CARD_FRONT ? "   .  " : "       ", stdout);
+            write_text(part == CARD_FRONT ? "   .  " : "       ");
         } else {
             label = ranks[rank(card) - 1];
             symbol = suits[suit(card)];
             if (part == CARD_FRONT) {
-                putchar(label[0]);
-                putchar(label[1] ? label[1] : ' ');
-                putchar(' ');
-                putchar(symbol);
-                fputs("  ", stdout);
+                write_byte(label[0]);
+                write_byte(label[1] ? label[1] : ' ');
+                write_byte(' ');
+                write_byte(symbol);
+                write_text("  ");
             } else {
-                fputs("   ", stdout);
-                putchar(symbol);
-                putchar(' ');
-                putchar(label[1] ? label[0] : ' ');
-                putchar(label[1] ? label[1] : label[0]);
+                write_text("   ");
+                write_byte(symbol);
+                write_byte(' ');
+                write_byte(label[1] ? label[0] : ' ');
+                write_byte(label[1] ? label[1] : label[0]);
             }
         }
         if (part == CARD_FRONT)
-            putchar(tip_marks[mark]);
+            write_byte(tip_marks[mark]);
         if (highlighted)
             edge_color(card, selected, mark);
-        fputs(VT_GRAPHICS "x" VT_ASCII, stdout);
+        write_text(VT_GRAPHICS "x" VT_ASCII);
     }
-    fputs(FELT, stdout);
+    write_text(FELT);
 }
 
 static inline int card_column(int slot)
@@ -851,18 +901,23 @@ static inline int card_column(int slot)
 
 static void draw_frame(void)
 {
-    fputs(VT_ASCII "\033[0m\033[2J\033[?25l", stdout);
+    memset(shown_upper, CARD_UNDRAWN, sizeof(shown_upper));
+    memset(shown_caps, CARD_UNDRAWN, sizeof(shown_caps));
+    memset(shown_rows, 0, sizeof(shown_rows));
+    shown_stock = shown_waste = shown_home = shown_sound = -1;
+    shown_message[0] = 0;
+    write_text(VT_ASCII "\033[0m\033[2J\033[?25l");
     cursor(1, 4);
-    fputs("\033[1;37mSOLITAIRE  /  KLONDIKE\033[0m", stdout);
-    fputs(FELT, stdout);
+    write_text("\033[1;37mSOLITAIRE  /  KLONDIKE\033[0m");
+    write_text(FELT);
     for (int row = 2; row < STATUS_ROW; row++) {
         cursor(row, 2);
         for (int col = 0; col < 77; col++)
-            putchar(' ');
+            write_byte(' ');
     }
-    fputs("\033[0m", stdout);
+    write_text("\033[0m");
     cursor(30, 2);
-    fputs("1-7/CDHS Move W Pick A Pile Arrows+SPC R Draw T Tip U Undo N New M Sound Esc Q", stdout);
+    write_text("1-7/CDHS Move W Pick A Pile Arrows+SPC R Draw T Tip U Undo N New M Sound Esc Q");
 }
 
 static void draw_full_card(int row, int column, Card card, bool selected,
@@ -878,65 +933,109 @@ static void draw_full_card(int row, int column, Card card, bool selected,
 
 static void draw_sound_status(void)
 {
+    int sound = !sound_available ? 0 : sound_enabled ? 1 : 2;
+
+    if (sound == shown_sound)
+        return;
+    shown_sound = sound;
     cursor(1, 48);
-    fputs("\033[0m", stdout);
-    fputs(!sound_available ? "M:N/A" : sound_enabled ? "M:ON " : "M:OFF", stdout);
+    write_text("\033[0m");
+    write_text(sound == 0 ? "M:N/A" : sound == 1 ? "M:ON " : "M:OFF");
+}
+
+static void draw_upper_card(int pile, Card card, enum TipMark mark, int label)
+{
+    struct CardView *view = &shown_upper[pile];
+    bool selected = selected_at(pile, 0);
+    unsigned char style = mark | (selected ? 4 : 0);
+
+    if (view->card == card && view->style == style)
+        return;
+    view->card = card;
+    view->style = style;
+    draw_full_card(TOP_CARD_ROW, card_column(pile_column(pile)), card, selected, mark, label);
+}
+
+static void draw_tableau(int pile)
+{
+    const struct Column *col = &deal.columns[pile];
+    struct CardView *view = shown_lines[pile];
+    int column = card_column(pile);
+    int bottom = col->size ? col->size - 1 : 0;
+    int rows = bottom + 3;
+    int old_rows = shown_rows[pile];
+    Card cap = col->hidden ? BACK : col->size ? col->cards[0] : EMPTY;
+    int i;
+
+    if (cap != shown_caps[pile]) {
+        shown_caps[pile] = cap;
+        cursor(TABLEAU_ROW - 1, column);
+        card_cap(cap, '1' + pile);
+    }
+    /* Cache the card and its visible part, selection, and tip mark per row. */
+    for (i = 0; i < rows; i++, view++) {
+        int index = i < bottom ? i : bottom;
+        enum CardPart part = i - index;
+        Card card = index < col->hidden ? BACK : col->size ? col->cards[index] : EMPTY;
+        bool selected = selected_at(pile, index);
+        enum TipMark mark = tip_mark(pile, index, index == bottom);
+        unsigned char style = part * 8 + mark + (selected ? 4 : 0);
+
+        if (i < old_rows && view->card == card && view->style == style)
+            continue;
+        view->card = card;
+        view->style = style;
+        cursor(TABLEAU_ROW + i, column);
+        card_line(card, part, selected, mark);
+    }
+    if (i < old_rows)
+        write_text(FELT);
+    for (; i < old_rows; i++) {
+        cursor(TABLEAU_ROW + i, column);
+        for (int j = 0; j < CARD_WIDTH; j++)
+            write_byte(' ');
+    }
+    shown_rows[pile] = rows;
 }
 
 static void draw_board(void)
 {
-    static int last_rows;
-    int rows = 1;
+    int home = home_total();
 
-    cursor(1, 29);
-    printf("STOCK %2d  WASTE %2d", (int)deal.stock_size, (int)deal.waste_size);
+    if (shown_stock != deal.stock_size || shown_waste != deal.waste_size) {
+        shown_stock = deal.stock_size;
+        shown_waste = deal.waste_size;
+        cursor(1, 29);
+        write_text("\033[0mSTOCK ");
+        write_decimal(shown_stock, true);
+        write_text("  WASTE ");
+        write_decimal(shown_waste, true);
+    }
     draw_sound_status();
-    cursor(1, 55);
-    printf("FOUNDATION  %2d / 52", home_total());
-    draw_full_card(TOP_CARD_ROW, card_column(pile_column(STOCK)),
-                   deal.stock_size ? BACK : EMPTY, selected_at(STOCK, 0),
-                   tip_draw ? TIP_SOURCE : NO_TIP_MARK, 'R');
-    draw_full_card(TOP_CARD_ROW, card_column(pile_column(WASTE)), top(deal.waste, deal.waste_size),
-                   selected_at(WASTE, 0), tip_mark(WASTE, 0, false), 'W');
+    if (shown_home != home) {
+        shown_home = home;
+        cursor(1, 55);
+        write_text("\033[0mFOUNDATION  ");
+        write_decimal(home, true);
+        write_text(" / 52");
+    }
+    draw_upper_card(STOCK, deal.stock_size ? BACK : EMPTY,
+                    tip_draw ? TIP_SOURCE : NO_TIP_MARK, 'R');
+    draw_upper_card(WASTE, top(deal.waste, deal.waste_size), tip_mark(WASTE, 0, false), 'W');
     for (int s = 0; s < 4; s++) {
-        draw_full_card(TOP_CARD_ROW, card_column(pile_column(HOME + s)),
-                       deal.home[s] ? home_card(s, deal.home[s]) : EMPTY,
-                       selected_at(HOME + s, 0), tip_mark(HOME + s, 0, true), suits[s]);
+        draw_upper_card(HOME + s, deal.home[s] ? home_card(s, deal.home[s]) : EMPTY,
+                        tip_mark(HOME + s, 0, true), suits[s]);
     }
-    for (int c = 0; c < COLS; c++) {
-        const struct Column *col = &deal.columns[c];
-
-        cursor(TABLEAU_ROW - 1, card_column(c));
-        card_cap(col->hidden ? BACK : col->size ? col->cards[0] : EMPTY, '1' + c);
-        if (col->size > rows)
-            rows = col->size;
+    for (int pile = 0; pile < COLS; pile++)
+        draw_tableau(pile);
+    if (strncmp(message, shown_message, sizeof(shown_message) - 1)) {
+        strncpy(shown_message, message, sizeof(shown_message) - 1);
+        cursor(STATUS_ROW, 4);
+        write_text("\033[0;1;37m\033[K");
+        write_text(shown_message);
+        write_text("\033[0m");
     }
-    fputs(FELT, stdout);
-    /* The deepest column reaches row 28 after its corner and base. */
-    for (int i = 0; i < rows + 2 || i < last_rows + 2; i++) {
-        cursor(TABLEAU_ROW + i, CARD_LEFT);
-        for (int c = 0; c < COLS; c++) {
-            const struct Column *col = &deal.columns[c];
-            int bottom = col->size ? col->size - 1 : 0;
-            if (i <= bottom + 2) {
-                int index = i < bottom ? i : bottom;
-                Card card = EMPTY;
-                if (index < col->hidden)
-                    card = BACK;
-                else if (col->size)
-                    card = col->cards[index];
-                card_line(card, i - index, selected_at(c, index),
-                          tip_mark(c, index, index == bottom));
-                putchar(' ');
-            } else {
-                fputs("          ", stdout);
-            }
-        }
-    }
-    last_rows = rows;
-    cursor(STATUS_ROW, 4);
-    printf("\033[0;1;37m%-74s\033[0m", message);
-    fflush(stdout);
+    console_flush();
 }
 
 static int read_key(void)
@@ -1008,29 +1107,29 @@ static void draw_win_panel(void)
     enum { TOP = 15, LEFT = 21, WIDTH = 38, LINE_COUNT = sizeof(lines) / sizeof(lines[0]) };
 
     cursor(TOP, LEFT);
-    fputs(TIP_EDGE VT_GRAPHICS "l", stdout);
+    write_text(TIP_EDGE VT_GRAPHICS "l");
     for (int i = 0; i < WIDTH; i++)
-        putchar('q');
-    fputs("k" VT_ASCII, stdout);
+        write_byte('q');
+    write_text("k" VT_ASCII);
     for (int row = 0; row < LINE_COUNT; row++) {
         int length = strlen(lines[row]);
         int indent = (WIDTH - length) / 2;
 
         cursor(TOP + 1 + row, LEFT);
-        fputs(VT_GRAPHICS "x" VT_ASCII, stdout);
+        write_text(VT_GRAPHICS "x" VT_ASCII);
         for (int i = 0; i < indent; i++)
-            putchar(' ');
-        fputs(lines[row], stdout);
+            write_byte(' ');
+        write_text(lines[row]);
         for (int i = indent + length; i < WIDTH; i++)
-            putchar(' ');
-        fputs(VT_GRAPHICS "x" VT_ASCII, stdout);
+            write_byte(' ');
+        write_text(VT_GRAPHICS "x" VT_ASCII);
     }
     cursor(TOP + 1 + LINE_COUNT, LEFT);
-    fputs(VT_GRAPHICS "m", stdout);
+    write_text(VT_GRAPHICS "m");
     for (int i = 0; i < WIDTH; i++)
-        putchar('q');
-    fputs("j" VT_ASCII "\033[0m", stdout);
-    fflush(stdout);
+        write_byte('q');
+    write_text("j" VT_ASCII "\033[0m");
+    console_flush();
 }
 
 static inline bool win_choice(int key)
@@ -1045,7 +1144,7 @@ static int read_win_key(void)
     if (key == 'M') {
         toggle_sound();
         draw_sound_status();
-        fflush(stdout);
+        console_flush();
         return 0;
     }
     return key;
@@ -1061,7 +1160,7 @@ static int celebrate_win(void)
         int row = s == 0 || s == 3 ? 10 : 9;
 
         draw_full_card(row, 26 + s * 7, home_card(s, RANKS), false, NO_TIP_MARK, 'q');
-        fflush(stdout);
+        console_flush();
         if (skip)
             continue;
         svc_start_timer(1, 145);
@@ -1194,7 +1293,6 @@ int main(void)
 {
     int key;
 
-    setvbuf(stdout, console_buffer, _IOFBF, sizeof(console_buffer));
     sound_available = snd_init() != 0;
     sound_enabled = sound_available;
     seed_shuffle();
@@ -1210,13 +1308,13 @@ int main(void)
         if (key == 'Q')
             break;
         if (key && handle_key(key)) {
-            if (won)
+            if (won || key == 'N')
                 draw_frame();
             draw_board();
         }
     }
     cursor(30, 1);
-    fputs(VT_ASCII "\033[0m\033[2K\033[?25h\r\n", stdout);
-    fflush(stdout);
+    write_text(VT_ASCII "\033[0m\033[2K\033[?25h\r\n");
+    console_flush();
     return 0;
 }

@@ -570,6 +570,17 @@ static void new_position(void)
 
 #ifndef CHECKERS_TEST
 #define CONSOLE_BUFFER_SIZE 2048
+/* Layout for the 80-column, 30-row terminal. */
+#define BOARD_TOP 5
+#define BOARD_LEFT 5
+#define CELL_WIDTH 6
+#define CELL_HEIGHT 3
+#define CHIP_PAD ((CELL_WIDTH - 3) / 2)
+#define FRAME_SIDE 2
+#define FRAME_BOTTOM (BOARD_TOP + 8 * CELL_HEIGHT)
+#define BOARD_RIGHT (BOARD_LEFT + 8 * CELL_WIDTH)
+#define PANEL_COL (BOARD_RIGHT + FRAME_SIDE + 2)
+#define STATUS_ROW (FRAME_BOTTOM + 1)
 #define KEY_UP 256
 #define KEY_DOWN 257
 #define KEY_LEFT 258
@@ -588,6 +599,7 @@ static unsigned console_used;
 static int cursor_square, selected_square, hint_from, hint_to;
 static int selection_step, selection_square;
 static unsigned char legal_targets[128];
+static unsigned char drawn_background[64], drawn_glyph[64];
 static int level = 1, quit_requested, game_over;
 static int escape_state, wins, losses, draws;
 static int sound_available;
@@ -627,6 +639,11 @@ static void write_text(const char *text)
         byte = (unsigned char)*text++;
         write_byte(byte);
     }
+}
+
+static void write_spaces(int count)
+{
+    while (count-- > 0) write_byte(' ');
 }
 
 static void write_number(int n)
@@ -681,9 +698,8 @@ static inline void color(int code)
 
 static void panel_line(int row, const char *text)
 {
-    cursor(row, 54);
-    write_text("\033[0m                          ");
-    cursor(row, 54);
+    cursor(row, PANEL_COL);
+    write_text("\033[0m\033[K");
     write_text(text);
 }
 
@@ -701,25 +717,40 @@ static void move_text(const Move *m, char *text)
 static void draw_cell(int square)
 {
     static const char letters[] = " MK";
-    int row, col, background, p;
+    int rank, file, index, row, col, p;
+    unsigned char background, glyph;
 
-    row = 6 + (7 - square / 16) * 2;
-    col = 8 + (square & 7) * 5;
+    rank = square / 16;
+    file = square & 7;
+    index = rank * 8 + file;
     /* Playable dark squares are green; the light squares stay grey so the
        checkers lattice is visible at a glance. */
-    background = (((square >> 4) + (square & 7)) & 1) ? 100 : 42;
+    background = ((rank + file) & 1) ? 100 : 42;
     if (square == hint_from || square == hint_to || legal_targets[square]) background = 106;
     if (square == selected_square) background = 103;
     if (square == cursor_square) background = 105;
+    p = board[square];
+    if (p > 0) glyph = letters[p];
+    else if (p < 0) glyph = letters[-p] + 32;
+    else if (square == hint_to) glyph = '*';
+    else glyph = legal_targets[square] ? '.' : ' ';
+
+    /* The glyph determines the chip, and the cursor has its own background. */
+    if (drawn_background[index] == background && drawn_glyph[index] == glyph) return;
+    drawn_background[index] = background;
+    drawn_glyph[index] = glyph;
+
+    row = BOARD_TOP + (7 - rank) * CELL_HEIGHT;
+    col = BOARD_LEFT + file * CELL_WIDTH;
     cursor(row, col);
     color(background);
-    write_text("     ");
-    cursor(row + 1, col);
-    color(background);
-    write_byte(' ');
+    write_spaces(CELL_WIDTH);
+    cursor(row + CELL_HEIGHT - 1, col);
+    write_spaces(CELL_WIDTH);
+    cursor(row + CELL_HEIGHT / 2, col);
+    write_spaces(CHIP_PAD);
     /* Each piece sits on its own white or black chip, so it is readable on
        any square colour. */
-    p = board[square];
     if (p > 0) {
         color(107);
         color(30);
@@ -730,12 +761,10 @@ static void draw_cell(int square)
         color((background == 42 || background == 100) ? 97 : 30);
     }
     write_byte(square == cursor_square ? '[' : ' ');
-    if (p) write_byte(p > 0 ? letters[p] : letters[-p] + 32);
-    else if (square == hint_to) write_byte('*');
-    else write_byte(legal_targets[square] ? '.' : ' ');
+    write_byte(glyph);
     write_byte(square == cursor_square ? ']' : ' ');
     color(background);
-    write_byte(' ');
+    write_spaces(CELL_WIDTH - CHIP_PAD - 3);
     write_text("\033[0m");
 }
 
@@ -784,13 +813,13 @@ static void draw_panel(void)
     write_number(completed_depth);
     panel_line(20, "Nodes: ");
     write_long(node_count);
-    panel_line(22, "W / L / D: ");
+    panel_line(22, "Wins: ");
     write_number(wins);
-    write_text(" / ");
+    panel_line(23, "Losses: ");
     write_number(losses);
-    write_text(" / ");
+    panel_line(24, "Draws: ");
     write_number(draws);
-    cursor(24, 3);
+    cursor(STATUS_ROW, 3);
     write_text("\033[0m\033[K\033[33m");
     write_text(message);
     write_text("\033[0m");
@@ -801,35 +830,34 @@ static void draw_frame(void)
 {
     int r, c;
 
+    memset(drawn_background, 0, sizeof(drawn_background));
     write_text("\033[2J\033[H\033[?25l");
     cursor(1, 3);
-    write_text("\033[36mCHECKERS\033[0m for \033[33mAltair 8800\033[0m  -  VT100");
+    write_text("\033[36mCHECKERS\033[0m \033[33mZ80\033[0m  -  VT100");
     cursor(2, 3);
     write_text("Arrows Move  SPACE/ENTER Select & Move  T Tip  Q/Ctrl-C Quit");
     cursor(3, 3);
     write_text("1/2/3 Level  N New Game  ESC Cancel selection / Save & Quit");
-    for (r = 5; r <= 22; ++r) {
-        cursor(r, 6);
-        color(44);
-        write_text("  ");
-        cursor(r, 48);
-        write_text("  \033[0m");
+    color(44);
+    cursor(BOARD_TOP - 1, BOARD_LEFT - FRAME_SIDE);
+    write_spaces(8 * CELL_WIDTH + 2 * FRAME_SIDE);
+    for (r = BOARD_TOP; r < FRAME_BOTTOM; ++r) {
+        cursor(r, BOARD_LEFT - FRAME_SIDE);
+        write_spaces(FRAME_SIDE);
+        cursor(r, BOARD_RIGHT);
+        write_spaces(FRAME_SIDE);
     }
-    for (c = 0; c < 44; ++c) {
-        cursor(5, 6 + c);
-        color(44);
-        write_byte(' ');
-        cursor(22, 6 + c);
-        write_byte(' ');
+    cursor(FRAME_BOTTOM, BOARD_LEFT - FRAME_SIDE);
+    write_spaces(8 * CELL_WIDTH + 2 * FRAME_SIDE);
+    color(97);
+    for (c = 0; c < 8; ++c) {
+        cursor(FRAME_BOTTOM, BOARD_LEFT + c * CELL_WIDTH + CHIP_PAD + 1);
+        write_byte('a' + c);
     }
     write_text("\033[0m");
     for (r = 0; r < 8; ++r) {
-        cursor(7 + r * 2, 4);
+        cursor(BOARD_TOP + r * CELL_HEIGHT + CELL_HEIGHT / 2, BOARD_LEFT - FRAME_SIDE - 1);
         write_number(8 - r);
-    }
-    for (c = 0; c < 8; ++c) {
-        cursor(23, 10 + c * 5);
-        write_byte('a' + c);
     }
     draw_board();
     draw_panel();
@@ -1380,8 +1408,8 @@ int main(void)
             if (action) handle_action(action);
         }
     }
-    cursor(26, 1);
-    write_text("\033[0m\033[?25hThanks for playing CHECKERS!\r\n");
+    cursor(STATUS_ROW, 1);
+    write_text("\033[K\033[0m\033[?25hThanks for playing CHECKERS!\r\n");
     if (saved == 2) write_text("Game saved to " SAVE_FILE "; run CHECKERS again to continue.\r\n");
     console_flush();
     return 0;

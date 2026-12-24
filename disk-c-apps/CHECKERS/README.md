@@ -1,8 +1,9 @@
 # CHECKERS (dcc / CP/M 2.2)
 
 Human (White) versus CPU (Black) American checkers, with a colourful
-80-column by 30-row VT100/ANSI display inspired by [TICTAC](../TICTAC/TICTAC.C)
-and [CHESS](../CHESS/CHESS.C). ASCII pieces are drawn as white or black chips,
+80-column by 30-row VT100/ANSI display. The board uses 6-column by 3-row
+squares with centered pieces and a stats panel alongside. ASCII pieces are
+drawn as white or black chips,
 so the game never relies on telling colours apart: `M`/`m` are men, `K`/`k`
 are kings, White uppercase and Black lowercase. Jumps are compulsory and a
 multi-jump chain is played as one move, so the board state changes exactly
@@ -98,7 +99,8 @@ run `CHECKERS`.
 Input is nonblocking BDOS 6; rendering uses a game-local 2 KB unsigned-byte
 buffer drained through BIOS `CONOUT`, following
 [raw console guidance](../../COMMON/RAW-CONSOLE.md). Output does not swallow
-arrow keys or trigger Ctrl-S flow control. [DXSVC](../../COMMON/DXSVC.H)
+arrow keys or trigger Ctrl-S flow control. Board updates redraw only squares
+whose glyph or background changed. [DXSVC](../../COMMON/DXSVC.H)
 provides the shared Escape timer and speaker sound API.
 
 The engine scores incrementally and uses `static inline` helpers. All move

@@ -135,9 +135,9 @@ static void draw_frame(void)
     set_color(36);
     write_text("HANGMAN");
     reset_color();
-    write_text(" for ");
+    write_text(" ");
     set_color(33);
-    write_text("Altair 8800");
+    write_text("Z80");
     reset_color();
     write_text(" C11");
 

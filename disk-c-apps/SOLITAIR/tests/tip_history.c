@@ -8,12 +8,22 @@
 static const unsigned char *keys;
 static unsigned sound_requests, sound_stops;
 static int last_effect, last_sound_arg;
+static char terminal_output[16384];
+static unsigned terminal_used;
 
 /* Host stubs for game rules and the terminal input decoder. */
 int bdos(int function, int value)
 {
     assert(function == 6 && value == 255);
     return keys && *keys ? *keys++ : 0;
+}
+
+int bios(int function, int value)
+{
+    assert(function == 4 && terminal_used < sizeof(terminal_output) - 1);
+    terminal_output[terminal_used++] = (char)value;
+    terminal_output[terminal_used] = 0;
+    return 0;
 }
 
 int svc_error_output(int enabled)
@@ -384,6 +394,44 @@ static void sound_cues(void)
     assert(last_effect == SND_FX_PRESET && last_sound_arg == SND_FANFARE);
 }
 
+static void incremental_display(void)
+{
+    reset_fixture();
+    set_column(0, 1, "2H6C");
+    set_column(1, 0, "7D");
+    focus_on(0);
+    message = "Fixture";
+    draw_frame();
+    draw_board();
+    assert(strstr(terminal_output, "\033[2J"));
+    assert(strstr(terminal_output, "\033[7;66H"));
+
+    terminal_used = 0;
+    draw_board();
+    assert(terminal_used == 0);
+
+    assert(handle_key('1') && handle_key('2'));
+    draw_board();
+    assert(strstr(terminal_output, "\033[11;6H         "));
+    assert(strstr(terminal_output, "\033[11;16H"));
+    assert(!strstr(terminal_output, "\033[7;66H"));
+
+    terminal_used = 0;
+    assert(handle_key('U'));
+    draw_board();
+    assert(strstr(terminal_output, "\033[11;6H"));
+
+    terminal_used = 0;
+    message = tip_text;
+    strcpy(tip_text, "First tip");
+    draw_board();
+    assert(strstr(terminal_output, "First tip"));
+    terminal_used = 0;
+    strcpy(tip_text, "Second tip");
+    draw_board();
+    assert(strstr(terminal_output, "Second tip"));
+}
+
 int main(void)
 {
     run_transfer_cycle();
@@ -400,6 +448,7 @@ int main(void)
     shuffle_state = 1;
     assert(handle_key('N') && positions_seen == 1 && position_seen(&deal));
     sound_cues();
+    incremental_display();
     puts("Solitaire tips, undo, input, and sound regression checks passed.");
     return 0;
 }

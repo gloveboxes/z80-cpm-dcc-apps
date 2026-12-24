@@ -199,12 +199,15 @@ static unsigned console_used;
 static uint8_t board[CELL_COUNT];
 static uint8_t rendered[CELL_COUNT];
 static unsigned long score, best, saved_best;
+static unsigned long rendered_score, rendered_best;
 static int best_storage_ready;
 static unsigned max_exp;
 static unsigned moves;
+static unsigned rendered_moves;
 static int game_over, won_announced, escape_state, quit_pending;
 static UndoStack undo_stack;
 static const char *message, *message_before_quit;
+static const char *rendered_message;
 static int sound_available;
 
 static const uint8_t tile_colors[] = {
@@ -340,19 +343,31 @@ static void draw_board_diff(void)
 
 static void draw_panel(void)
 {
-    move_cursor(4, 51);
-    write_text("\033[KScore: ");
-    write_unsigned_long(score);
-    move_cursor(7, 51);
-    write_text("\033[KBest:  ");
-    write_unsigned_long(best);
-    move_cursor(10, 51);
-    write_text("\033[KMoves: ");
-    write_unsigned_long((unsigned long)moves);
-    move_cursor(28, 3);
-    write_text("\033[K");
-    write_text(message);
-    reset_color();
+    if (!rendered_message || score != rendered_score) {
+        move_cursor(4, 51);
+        write_text("\033[KScore: ");
+        write_unsigned_long(score);
+        rendered_score = score;
+    }
+    if (!rendered_message || best != rendered_best) {
+        move_cursor(7, 51);
+        write_text("\033[KBest:  ");
+        write_unsigned_long(best);
+        rendered_best = best;
+    }
+    if (!rendered_message || moves != rendered_moves) {
+        move_cursor(10, 51);
+        write_text("\033[KMoves: ");
+        write_unsigned_long((unsigned long)moves);
+        rendered_moves = moves;
+    }
+    /* Status messages point to immutable text. */
+    if (message != rendered_message) {
+        move_cursor(28, 3);
+        write_text("\033[K");
+        write_text(message);
+        rendered_message = message;
+    }
 }
 
 static void draw_full(void)
@@ -378,6 +393,7 @@ static void draw_full(void)
             draw_cell(row, column);
             rendered[row * BOARD_SIZE + column] = board[row * BOARD_SIZE + column];
         }
+    rendered_message = NULL;
     draw_panel();
     console_flush();
 }
@@ -386,7 +402,6 @@ static void start_game(void)
 {
     int index;
 
-    memset(rendered, 0, CELL_COUNT);
     game_new_board(board, svc_random_u16);
     score = 0;
     max_exp = 0;
@@ -623,7 +638,8 @@ static int handle_action(int action)
     else if (action == 'R') handle_restart();
     else if (action == '?') {
         message = "Arrows/HJKL/WASD move. U undo, R restart, Q quit.";
-        draw_full();
+        draw_panel();
+        console_flush();
     } else if (action == 'Q' || action == 27) {
         quit_pending = 1;
         message_before_quit = message;

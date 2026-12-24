@@ -165,12 +165,12 @@ static void console_tests()
     for (unsigned i = 0; i < 256; ++i) assert(uint8_t(output[i]) == i);
     output.clear();
     call("start_game");
+    assert(output.find("\033[26;5H\033[44m      \033[28;5H      \033[27;5H "
+                       "\033[107m\033[30m R \033[44m  \033[0m") != std::string::npos);
     output.clear();
-    call("draw_cell", {0});
+    call("draw_board");
     call("console_flush");
-    assert(output == "\033[20;8H\033[44m     \033[21;8H\033[44m "
-                     "\033[107m\033[30m R \033[44m \033[0m");
-    output.clear();
+    assert(output.empty());
     puts("Z80 exact ANSI, integers, all bytes and buffer boundaries PASS");
 }
 

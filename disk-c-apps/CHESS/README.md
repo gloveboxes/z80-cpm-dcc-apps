@@ -1,11 +1,10 @@
 # CHESS (dcc / CP/M 2.2)
 
 Human (White) versus CPU (Black) chess, with a colourful 80-column by 30-row
-VT100/ANSI display inspired by [TICTAC](../TICTAC/TICTAC.C) and
-[Mancala](../MANCALA/manc11.c). ASCII uppercase pieces are White; lowercase
-pieces are Black. No Unicode chess font is required. Pieces are drawn as white
-or black chips on a green and blue board, and the tip destination carries a
-`*`, so the game never relies on telling colours apart.
+VT100/ANSI display. The green and blue board uses 6-column by 3-row squares
+with a solid gold frame. White pieces use uppercase ASCII on white chips,
+and Black pieces use lowercase ASCII on black chips. The tip destination
+carries a `*`.
 
 ## Controls
 
@@ -111,7 +110,8 @@ prompt, switch to C: and run `CHESS`.
 Input is nonblocking BDOS 6; rendering uses a game-local 2 KB unsigned-byte
 buffer drained through BIOS `CONOUT`, following
 [raw console guidance](../../COMMON/RAW-CONSOLE.md). Output does not swallow
-arrow keys or trigger Ctrl-S flow control. [DXSVC](../../COMMON/DXSVC.H)
+arrow keys or trigger Ctrl-S flow control. Board updates redraw only squares
+whose glyph or background changed. [DXSVC](../../COMMON/DXSVC.H)
 provides the shared Escape timer and speaker sound API.
 
 The engine scores incrementally (make/unmake update the evaluation), skips the

@@ -401,9 +401,9 @@ static void draw_title(void)
     set_color(36);
     write_text("TETRIS");
     reset_color();
-    write_text(" for ");
+    write_text(" ");
     set_color(33);
-    write_text("Altair 8800");
+    write_text("Z80");
     reset_color();
     write_text(" C11");
 

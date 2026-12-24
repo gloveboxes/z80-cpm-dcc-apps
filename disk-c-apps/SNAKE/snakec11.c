@@ -248,9 +248,9 @@ static void draw_header(void)
     set_graphic_rendition(36);
     cputs("SNAKE");
     reset_graphics();
-    cputs(" for ");
+    cputs(" ");
     set_graphic_rendition(33);
-    cputs("Altair 8800");
+    cputs("Z80");
     reset_graphics();
     cputs(" C11");
 

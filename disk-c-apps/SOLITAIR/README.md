@@ -13,6 +13,9 @@ and spades have black faces, and light lettering keeps the ranks readable.
 Face-down cards have muted sage backs. Cyan borders mark the selected card
 or run. Terminals with basic ANSI colors use the corresponding palette colors.
 
+The console redraws only changed upper cards, tableau lines, and status
+fields during play. Updates use a buffered BIOS console writer.
+
 Build the four foundations from ace to king in suit. On the tableau, build
 down by alternating red and black. You can move a face-up run as a unit, and
 only a king or a run headed by a king can fill an empty column. Moving the

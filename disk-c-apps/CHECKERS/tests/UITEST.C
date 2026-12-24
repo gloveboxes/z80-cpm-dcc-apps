@@ -175,6 +175,10 @@ static void raw_console_tests(void)
     assert(read_action() == KEY_LEFT && read_action() == KEY_RIGHT);
     assert(strstr((char *)output, "CHECKERS") && strstr((char *)output, "Your turn"));
     assert(strstr((char *)output, "TAKEN YOU/CPU: 0 / 0"));
+    reset_output();
+    draw_board();
+    console_flush();
+    assert(output_count == 0);
     board[0] = 0;
     board[2] = 0;
     board[81] = 0;

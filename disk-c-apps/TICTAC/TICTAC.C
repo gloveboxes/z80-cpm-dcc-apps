@@ -367,9 +367,9 @@ int title(void)
     color(36);
     pstr("TICTAC");
     reset_color();
-    pstr(" for ");
+    pstr(" ");
     color(33);
-    pstr("Altair 8800");
+    pstr("Z80");
     reset_color();
     pstr(" V1.0");
 
