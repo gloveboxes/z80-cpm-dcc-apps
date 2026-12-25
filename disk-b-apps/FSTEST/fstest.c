@@ -591,6 +591,7 @@ int main(void)
     int close_failed;
     int cleanup_failed;
 
+    puts("CAUTION, USE THIS APP SPARINGLY AS IT GENERATES LOTS OF FLASH WRITES AND WILL WEAR OUT THE PICO STORAGE");
     puts("FSTEST - 120 KiB random CP/M file-system integrity test");
     puts("Press Ctrl+C or Escape to stop and print a summary.");
     if (!initialize_random_seed())
