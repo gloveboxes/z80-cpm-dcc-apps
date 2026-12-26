@@ -48,7 +48,14 @@ typedef struct {
     int ep, clock, eval;
 } Undo;
 
-static signed char board[128];
+/* The 0x88 board sits inside a border of OFFBOARD cells wide enough for the
+ * longest knight step. A border cell is never empty and never equals a piece, so move
+ * scans stop on it without a separate bounds test. */
+#define BOARD_BYTES 128
+#define BOARD_BORDER 34
+#define OFFBOARD 64
+static signed char cells[BOARD_BORDER + BOARD_BYTES + BOARD_BORDER];
+#define board (cells + BOARD_BORDER)
 static int side, ep_square, halfclock, eval_white;
 static unsigned char castle_rights, kings[2];
 static Move moves[MAX_PLY][MAX_MOVES];
@@ -79,6 +86,14 @@ static inline int on_board(int square)
     return (square & 0x88) == 0;
 }
 
+static void clear_board(void)
+{
+    int rank;
+
+    memset(cells, OFFBOARD, sizeof(cells));
+    for (rank = 0; rank < BOARD_BYTES; rank += 16) memset(&board[rank], 0, 8);
+}
+
 static inline int iabs(int value)
 {
     return value < 0 ? -value : value;
@@ -94,45 +109,41 @@ static inline int king_index(int player)
     return player == WHITE ? 0 : 1;
 }
 
+/* Walk one ray from sq: an adjacent king or the first piece met may attack.
+   The border ends the walk. */
+#define RAY(step, slider) \
+    q = sq + (step); \
+    if (*q == king) return 1; \
+    while (*q == 0) q += (step); \
+    if (*q == queen || *q == (slider)) return 1;
+
 static int attacked(int square, int player)
 {
-    int i, s, p, step, pawn, knight, bishop, rook, queen, king, slider;
+    const signed char *sq = &board[square];
+    register const signed char *q;
+    signed char knight, bishop, rook, queen, king;
 
     if (player == WHITE) {
-        pawn = PAWN; knight = KNIGHT; bishop = BISHOP;
-        rook = ROOK; queen = QUEEN; king = KING;
-        s = square - 17;
+        if (sq[-17] == PAWN || sq[-15] == PAWN) return 1;
+        knight = KNIGHT; bishop = BISHOP; rook = ROOK; queen = QUEEN; king = KING;
     } else {
-        pawn = -PAWN; knight = -KNIGHT; bishop = -BISHOP;
-        rook = -ROOK; queen = -QUEEN; king = -KING;
-        s = square + 15;
+        if (sq[15] == -PAWN || sq[17] == -PAWN) return 1;
+        knight = -KNIGHT; bishop = -BISHOP; rook = -ROOK; queen = -QUEEN; king = -KING;
     }
-    if (on_board(s) && board[s] == pawn) return 1;
-    s += 2;
-    if (on_board(s) && board[s] == pawn) return 1;
-    for (i = 0; i < 8; ++i) {
-        s = square + knight_steps[i];
-        if (on_board(s) && board[s] == knight) return 1;
-        step = ray_steps[i];
-        s = square + step;
-        if (on_board(s) && board[s] == king) return 1;
-        slider = i < 4 ? rook : bishop;
-        while (on_board(s)) {
-            p = board[s];
-            if (p != 0) {
-                if (p == queen || p == slider) return 1;
-                break;
-            }
-            s += step;
-        }
-    }
+    if (sq[33] == knight || sq[31] == knight || sq[18] == knight || sq[14] == knight
+        || sq[-14] == knight || sq[-18] == knight || sq[-31] == knight
+        || sq[-33] == knight) return 1;
+    RAY(16, rook) RAY(-16, rook) RAY(1, rook) RAY(-1, rook)
+    RAY(17, bishop) RAY(15, bishop) RAY(-15, bishop) RAY(-17, bishop)
     return 0;
 }
+
+#undef RAY
 
 static const signed char edge_distance[8] = {7, 5, 3, 1, 1, 3, 5, 7};
 
 /* Material plus placement for one piece; positive for White, negative for Black. */
-static int piece_eval(int piece, int square)
+static int placement_eval(int piece, int square)
 {
     int p, rank, file, center, value;
 
@@ -149,6 +160,27 @@ static int piece_eval(int piece, int square)
         if (rank == 6) value += 20;
     } else if (p == KING && rank == 0 && (file == 2 || file == 6)) value += 35;
     return piece < 0 ? -value : value;
+}
+
+/* placement_eval() for every piece and square, built by the first
+   evaluate_white(), so make_move only looks scores up. */
+static int piece_eval_table[2 * KING + 1][BOARD_BYTES];
+static int eval_table_ready;
+
+static void build_piece_eval_table(void)
+{
+    int piece, square;
+
+    for (piece = -KING; piece <= KING; ++piece)
+        for (square = 0; square < BOARD_BYTES; ++square)
+            if (piece && on_board(square))
+                piece_eval_table[piece + KING][square] = placement_eval(piece, square);
+    eval_table_ready = 1;
+}
+
+static inline int piece_eval(int piece, int square)
+{
+    return piece_eval_table[piece + KING][square];
 }
 
 static void make_move(const Move *m, Undo *u)
@@ -308,7 +340,7 @@ static int generate_known(int ply, int mode, int in_check)
         if (p == PAWN) {
             step = forward(side);
             to = from + step;
-            if (on_board(to) && board[to] == 0
+            if (board[to] == 0
                 && (!captures_only || (to >> 4) == 0 || (to >> 4) == 7)) {
                 pawn_move(ply, from, to, 0);
                 if ((from >> 4) == (side == WHITE ? 1 : 6)
@@ -317,8 +349,9 @@ static int generate_known(int ply, int mode, int in_check)
             }
             for (i = -1; i <= 1; i += 2) {
                 to = from + step + i;
-                if (!on_board(to)) continue;
-                t = side > 0 ? board[to] : -board[to];
+                t = board[to];
+                if (t == OFFBOARD) continue;
+                if (side < 0) t = -t;
                 if (t < 0 && t != -KING) pawn_move(ply, from, to, 0);
                 if (to == ep_square && t == 0 && board[to - step] == -side)
                     add_move(ply, from, to, 0, EP_CAPTURE);
@@ -326,8 +359,9 @@ static int generate_known(int ply, int mode, int in_check)
         } else if (p == KNIGHT) {
             for (i = 0; i < 8; ++i) {
                 to = from + knight_steps[i];
-                if (!on_board(to)) continue;
-                t = side > 0 ? board[to] : -board[to];
+                t = board[to];
+                if (t == OFFBOARD) continue;
+                if (side < 0) t = -t;
                 if (t == 0 ? !captures_only : (t < 0 && t != -KING))
                     add_move(ply, from, to, 0, 0);
             }
@@ -337,8 +371,8 @@ static int generate_known(int ply, int mode, int in_check)
             for (i = start; i < end; ++i) {
                 step = ray_steps[i];
                 to = from + step;
-                while (on_board(to)) {
-                    t = side > 0 ? board[to] : -board[to];
+                while ((t = board[to]) != OFFBOARD) {
+                    if (side < 0) t = -t;
                     if (t > 0 || t == -KING) break;
                     if (t != 0 || !captures_only) add_move(ply, from, to, 0, 0);
                     if (t != 0 || p == KING) break;
@@ -461,6 +495,8 @@ static int insufficient_material(void)
 static int evaluate_white(void)
 {
     int s, score = 0;
+
+    if (!eval_table_ready) build_piece_eval_table();
 
     for (s = 0; s < 128; ++s) {
         if (s & 0x88) {
@@ -789,7 +825,7 @@ static void new_position(void)
                                             KING, BISHOP, KNIGHT, ROOK};
     int f;
 
-    memset(board, 0, sizeof(board));
+    clear_board();
     for (f = 0; f < 8; ++f) {
         board[f] = back_rank[f];
         board[16 + f] = PAWN;
@@ -1394,10 +1430,11 @@ static int save_read(unsigned char *data, unsigned length)
 
 static int save_game(void)
 {
-    int failed;
+    int i, failed;
 
     memcpy(save_header, SAVE_MAGIC, SAVE_BOARD);
-    memcpy(save_header + SAVE_BOARD, board, 128);
+    for (i = 0; i < BOARD_BYTES; ++i)
+        save_header[SAVE_BOARD + i] = (unsigned char)(on_board(i) ? board[i] : 0);
     SAVED(0) = side == WHITE;
     SAVED(1) = castle_rights;
     SAVED(2) = kings[0];
@@ -1460,7 +1497,9 @@ static int load_game(void)
     if (!on_board(SAVED(2)) || !on_board(SAVED(3)) || (ep >= 0 && !on_board(ep))
         || (signed char)save_header[SAVE_BOARD + SAVED(2)] != KING
         || (signed char)save_header[SAVE_BOARD + SAVED(3)] != -KING) return 0;
-    memcpy(board, save_header + SAVE_BOARD, 128);
+    clear_board();
+    for (i = 0; i < BOARD_BYTES; ++i)
+        if (on_board(i)) board[i] = (signed char)save_header[SAVE_BOARD + i];
     side = SAVED(0) ? WHITE : BLACK;
     castle_rights = SAVED(1);
     kings[0] = SAVED(2);

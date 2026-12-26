@@ -26,6 +26,7 @@
 #define DRAW_CLOCK 80
 #define NODE_LIMIT 40000UL
 #define SEARCH_POLL_NODES 50
+#define REPEAT_PLIES 4
 #define OPENING_TIP_MARGIN 20
 #define POSITION_BYTES 18
 #define HISTORY_SIZE 101
@@ -42,7 +43,14 @@ typedef struct {
     int eval;
 } Undo;
 
-static signed char board[128];
+/* The 0x88 board sits inside a border of OFFBOARD cells wide enough for the
+ * longest jump. A border cell is never empty and never equals a piece, so move
+ * scans stop on it without a separate bounds test. */
+#define BOARD_BYTES 128
+#define BOARD_BORDER 34
+#define OFFBOARD 64
+static signed char cells[BOARD_BORDER + BOARD_BYTES + BOARD_BORDER];
+#define board (cells + BOARD_BORDER)
 static int side, halfclock, eval_white;
 static Move moves[MAX_PLY][MAX_MOVES];
 static int move_count[MAX_PLY], order_score[MAX_PLY][MAX_MOVES];
@@ -73,6 +81,14 @@ static int poll_search(void);
 static inline int on_board(int square)
 {
     return (square & 0x88) == 0;
+}
+
+static void clear_board(void)
+{
+    int rank;
+
+    memset(cells, OFFBOARD, sizeof(cells));
+    for (rank = 0; rank < BOARD_BYTES; rank += 16) memset(&board[rank], 0, 8);
 }
 
 static inline int iabs(int value)
@@ -222,9 +238,10 @@ static int chain_walk(int ply, int from, int square, int piece, int depth,
 
     for (i = 0; i < n; ++i) {
         mid = square + steps[i];
-        land = square + 2 * steps[i];
-        if (!on_board(mid) || !on_board(land)) continue;
+        land = mid + steps[i];
         value = board[mid];
+        /* For Black a border cell looks like an enemy, but the cell beyond
+         * it is border too and so never empty. */
         if (value == 0 || (value > 0) == (side > 0)) continue;
         if (board[land] != 0) continue;
         found = 1;
@@ -261,23 +278,45 @@ static void add_move(int ply, int from, int to)
     ++move_count[ply];
 }
 
+/* True when the piece on *q has at least one jump. Most pieces have none, so
+ * this avoids starting a chain_walk for them. */
+static int can_jump(register const signed char *q, int king)
+{
+    if (side > 0) {
+        if (q[17] < 0 && q[34] == 0) return 1;
+        if (q[15] < 0 && q[30] == 0) return 1;
+        if (!king) return 0;
+        if (q[-15] < 0 && q[-30] == 0) return 1;
+        return q[-17] < 0 && q[-34] == 0;
+    }
+    if (q[-17] > 0 && q[-34] == 0) return 1;
+    if (q[-15] > 0 && q[-30] == 0) return 1;
+    if (!king) return 0;
+    if (q[15] > 0 && q[30] == 0) return 1;
+    return q[17] > 0 && q[34] == 0;
+}
+
 /* Captures are compulsory: chains are generated first and quiet moves are
  * listed only when no piece can jump. */
 static int generate_moves_mode(int ply, int leaf)
 {
     int from, to, p, i, j, n, piece_count = 0, steps[4];
+    register const unsigned char *pp;
 
     move_count[ply] = 0;
     /* Collect the side's pieces here so the quiet scan below reuses them
      * instead of rescanning the board. */
-    for (i = 0; i < 32; ++i) {
-        from = playable[i];
-        p = board[from];
+    for (pp = playable; pp != playable + 32; ++pp) {
+        p = board[*pp];
+        if (p == 0) continue;
         if (side < 0) p = -p;
-        if (p <= 0) continue;
+        if (p < 0) continue;
+        from = *pp;
         piece_squares[piece_count++] = from;
-        n = step_list(p, steps);
-        chain_walk(ply, from, from, board[from], 0, steps, p);
+        if (can_jump(&board[from], p == KING)) {
+            step_list(p, steps);
+            chain_walk(ply, from, from, board[from], 0, steps, p);
+        }
     }
     if (move_count[ply]) return move_count[ply];
     for (i = 0; i < piece_count; ++i) {
@@ -287,7 +326,7 @@ static int generate_moves_mode(int ply, int leaf)
         n = step_list(p, steps);
         for (j = 0; j < n; ++j) {
             to = from + steps[j];
-            if (on_board(to) && board[to] == 0) {
+            if (board[to] == 0) {
                 add_move(ply, from, to);
                 if (leaf) return 1;
             }
@@ -345,7 +384,8 @@ static int repetitions(const unsigned char *key)
 }
 
 /* Count the current node once, plus matching game and ancestor positions.
- * A capture or crown makes all positions before it unreachable. */
+ * A capture or crown makes all positions before it unreachable, and no
+ * position can recur in fewer than REPEAT_PLIES plies. */
 static int search_repetition(int ply, const unsigned char *key)
 {
     int i, count = 1;
@@ -354,7 +394,7 @@ static int search_repetition(int ply, const unsigned char *key)
         count += repetitions(key);
         if (count >= 3) return 1;
     }
-    for (i = ply - 2; i > 0 && ply - i <= halfclock; i -= 2)
+    for (i = ply - REPEAT_PLIES; i > 0 && ply - i <= halfclock; i -= 2)
         if (memcmp(key, search_history[i], POSITION_BYTES) == 0 && ++count == 3)
             return 1;
     return count >= 3;
@@ -444,7 +484,8 @@ static int minimax(int depth, int ply, int alpha, int beta)
     }
     if (depth <= 0 && moves[ply][0].count == 0)
         return side > 0 ? eval_white : -eval_white;
-    if (!moves[ply][0].count && ply > 0)
+    /* Quiet play uses one depth per ply, so shallower keys are never read. */
+    if (depth >= REPEAT_PLIES && !moves[ply][0].count && ply > 0)
         position_key(search_history[ply]);
     order_moves(ply);
     for (i = 0; i < move_count[ply]; ++i) {
@@ -553,7 +594,7 @@ static void new_position(void)
 {
     int r, f;
 
-    memset(board, 0, sizeof(board));
+    clear_board();
     for (r = 0; r < 8; ++r)
         for (f = 0; f < 8; ++f)
             if (((r + f) & 1) == 0) {
@@ -1203,10 +1244,11 @@ static int save_read(unsigned char *data, unsigned length)
 
 static int save_game(void)
 {
-    int failed;
+    int i, failed;
 
     memcpy(save_header, SAVE_MAGIC, SAVE_BOARD);
-    memcpy(save_header + SAVE_BOARD, board, 128);
+    for (i = 0; i < BOARD_BYTES; ++i)
+        save_header[SAVE_BOARD + i] = (unsigned char)(on_board(i) ? board[i] : 0);
     SAVED(0) = (unsigned char)(side == WHITE);
     SAVED(1) = (unsigned char)level;
     SAVED(2) = (unsigned char)game_over;
@@ -1266,7 +1308,9 @@ static int load_game(void)
         if ((p == MAN && i >> 4 == 7) || (p == -MAN && i >> 4 == 0)) return 0;
     }
     if (white_count > 12 || black_count > 12) return 0;
-    memcpy(board, save_header + SAVE_BOARD, 128);
+    clear_board();
+    for (i = 0; i < BOARD_BYTES; ++i)
+        if (on_board(i)) board[i] = (signed char)save_header[SAVE_BOARD + i];
     side = SAVED(0) ? WHITE : BLACK;
     halfclock = (int)get16(&SAVED(4));
     history_count = count;

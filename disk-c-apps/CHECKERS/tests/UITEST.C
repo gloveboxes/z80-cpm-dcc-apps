@@ -274,7 +274,7 @@ static void gameplay_tests(void)
     play_move(&m);
     assert(side == WHITE && !game_over && !engine_failed);
     reset_output();
-    memcpy(before, board, sizeof(board));
+    memcpy(before, board, BOARD_BYTES);
     memcpy(before_history, history, sizeof(history));
     sound_available = 1;
     sound_requests = 0;
@@ -287,7 +287,7 @@ static void gameplay_tests(void)
     show_tip();
     assert(sound_requests == 1 && !memchr(output, '\a', output_count));
     assert(hint_from >= 0 && hint_to >= 0 && tip_move[0]);
-    assert(memcmp(before, board, sizeof(board)) == 0);
+    assert(memcmp(before, board, BOARD_BYTES) == 0);
     assert(memcmp(before_history, history, sizeof(history)) == 0);
     assert(side == WHITE && selected_square == -1);
     tip_source = hint_from;
@@ -296,7 +296,7 @@ static void gameplay_tests(void)
 
     /* Crowning through the UI promotes on the far rank. */
     new_position();
-    memset(board, 0, sizeof(board));
+    clear_board();
     board[96] = MAN;
     board[17] = -MAN;
     side = WHITE;
@@ -316,7 +316,7 @@ static void gameplay_tests(void)
 
     /* Both king loops end at the source. Choose the left-hand route one
        landing at a time; the board remains unchanged until the last jump. */
-    memset(board, 0, sizeof(board));
+    clear_board();
     board[34] = KING;
     board[49] = board[51] = board[81] = board[83] = -MAN;
     board[119] = -KING;
@@ -345,7 +345,7 @@ static void gameplay_tests(void)
            && board[81] == 0 && board[83] == 0 && side == BLACK);
 
     /* Two routes reach 102 but capture different sets of pieces. */
-    memset(board, 0, sizeof(board));
+    clear_board();
     board[34] = KING;
     board[17] = board[36] = board[49] = board[51] = -MAN;
     board[81] = board[83] = board[85] = board[87] = board[117] = -MAN;
@@ -371,14 +371,14 @@ static void gameplay_tests(void)
     assert(side == WHITE && board[34] == MAN && !game_over);
     handle_action('3');
     assert(level == 3);
-    memcpy(before, board, sizeof(board));
+    memcpy(before, board, BOARD_BYTES);
     reset_output();
     cursor_square = 34;
     human_select();
     assert(selected_square == 34 && legal_targets[49]);
     queue("q");
     show_tip();
-    assert(quit_requested && memcmp(before, board, sizeof(board)) == 0);
+    assert(quit_requested && memcmp(before, board, BOARD_BYTES) == 0);
     assert(selected_square == -1 && !legal_targets[49]);
     reset_output();
     quit_requested = 0;
@@ -409,7 +409,7 @@ static void save_tests(void)
     wins = 3;
     losses = 2;
     draws = 1;
-    memcpy(saved_board, board, sizeof(board));
+    memcpy(saved_board, board, BOARD_BYTES);
     memcpy(saved_history, history, sizeof(history));
     memcpy(saved_last, last_move, sizeof(last_move));
     saved_count = history_count;
@@ -427,7 +427,7 @@ static void save_tests(void)
     start_game();
     wins = losses = draws = 0;
     assert(load_game());
-    assert(memcmp(board, saved_board, sizeof(board)) == 0);
+    assert(memcmp(board, saved_board, BOARD_BYTES) == 0);
     assert(eval_white == evaluate_white());
     assert(history_count == saved_count);
     assert(memcmp(history, saved_history,

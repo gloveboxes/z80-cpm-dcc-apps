@@ -116,10 +116,12 @@ provides the shared Escape timer and speaker sound API.
 
 The engine scores incrementally (make/unmake update the evaluation), skips the
 make/unmake legality test for moves that cannot expose the king, and uses
-`static inline` helpers. Measured on the Z80 core (start position / busy
-middlegame): Fast about 9M / 26M instructions, Standard 51M / 119M, and Hard
-270M / 574M (the 40,000-node cap). Multiply by your machine's instructions per
-second to estimate think time; at 20 MHz a Z80 averages roughly 1.5-2M.
+`static inline` helpers. The board array has a border of off-board cells, so
+sliding moves and attack rays stop on a marker instead of a bounds test.
+Placement scores come from a table built once at startup. Measured with
+`ntvcm` in millions of T-states (start position / after six Fast plies):
+Fast 70 / 115, Standard 378 / 592, and Hard 2,039 / 3,259. Divide by the clock
+rate for the think time: at 20 MHz, Hard takes about 100-165 seconds.
 
 All move lists, history and console storage are static and bounded. The build
 reserves a 4 KB stack. Scalar indexing and `memcpy` move transfers deliberately

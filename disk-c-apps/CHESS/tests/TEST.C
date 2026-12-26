@@ -24,7 +24,7 @@ static void load_fen(const char *fen)
     int rank = 7, file = 0, p;
     char ch;
 
-    memset(board, 0, sizeof(board));
+    clear_board();
     castle_rights = 0;
     ep_square = -1;
     halfclock = 0;
@@ -342,7 +342,7 @@ static void search_restoration(int depth)
     unsigned char old_rights;
     Move m, legal;
 
-    memcpy(before, board, sizeof(board));
+    memcpy(before, board, BOARD_BYTES);
     memcpy(old_kings, kings, sizeof(kings));
     memcpy(old_history, history, sizeof(history));
     old_side = side;
@@ -353,7 +353,7 @@ static void search_restoration(int depth)
     check(choose_move(&m, depth), "search returns a move");
     check(completed_depth > 0 && completed_depth <= depth && node_count <= NODE_LIMIT,
           "bounded, completed minimax iteration");
-    check(memcmp(before, board, sizeof(board)) == 0
+    check(memcmp(before, board, BOARD_BYTES) == 0
           && memcmp(old_kings, kings, sizeof(kings)) == 0
           && memcmp(old_history, history, sizeof(history)) == 0
           && side == old_side && ep_square == old_ep && halfclock == old_clock

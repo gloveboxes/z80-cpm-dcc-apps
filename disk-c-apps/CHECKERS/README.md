@@ -103,8 +103,13 @@ arrow keys or trigger Ctrl-S flow control. Board updates redraw only squares
 whose glyph or background changed. [DXSVC](../../COMMON/DXSVC.H)
 provides the shared Escape timer and speaker sound API.
 
-The engine scores incrementally and uses `static inline` helpers. All move
-lists, history and console storage are static and bounded. The build reserves
+The engine scores incrementally and uses `static inline` helpers. The board
+array has a border of off-board cells, so a step off the edge reads a marker
+instead of needing a bounds test, and a cheap jump test skips the capture walk
+for pieces that cannot capture. Repetition keys are stored only from the fourth
+ply, the first at which a position can recur. Save files hold zero for the
+off-board cells. All move lists, history and console storage are static and
+bounded. The build reserves
 a 4 KB stack. Scalar indexing and `memcpy` move transfers deliberately avoid
 dcc miscompilations of nested member/index expressions and aggregate
 array-to-local assignments observed while testing the real Z80 executable.

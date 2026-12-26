@@ -749,51 +749,42 @@ static void board_collect_endgame(uint8_t b[])
     }
 }
 
-/* Sow on a simulated board. */
+/* Sow from pit i, which must belong to p. A cursor walks the pits; own and
+ * skip are p's store and the opponent store that sowing passes over. */
 static enum sow_result board_sow(uint8_t b[], int i, enum player p)
 {
-    int cnt;
-    int pos;
-    int op;
-    int st;
-    int os;
+    register uint8_t *q = b + i;
+    uint8_t cnt = *q, taken;
+    uint8_t *skip, *own, *end = b + TOTAL_PITS;
 
-    if (!owns_pit(i, p) || b[i] == 0)
-        return SOW_GAME_ENDED;
-    /* st/os hoisted out of the per-bean loop below: this runs once per sown
-     * bean at every search node, so avoiding a branch on p per bean matters.
-     * st = own store, os = the opponent store that sowing must skip. */
-    st = store_index(p);
-    os = store_index(p == PLAYER_HUMAN ? PLAYER_COMPUTER : PLAYER_HUMAN);
-    cnt = b[i];
-    b[i] = 0;
-    pos = i;
-    while (cnt > 0) {
-        pos++;
-        if (pos >= TOTAL_PITS)
-            pos = 0;
-        if (pos != os) {
-            b[pos]++;
-            cnt--;
-        }
-    }
+    if (cnt == 0) return SOW_GAME_ENDED;
+    if (p == PLAYER_HUMAN) { own = b + HUMAN_STORE; skip = b + COMPUTER_STORE; }
+    else { own = b + COMPUTER_STORE; skip = b + HUMAN_STORE; }
+    *q = 0;
+    do {
+        ++q;
+        if (q == end) q = b;
+        if (q == skip) continue;
+        ++*q;
+        --cnt;
+    } while (cnt);
 
     /* Capture: last bean lands in an own, previously-empty, non-store pit. */
-    if (pos != st && b[pos] == 1 &&
-        ((p == PLAYER_HUMAN && pos < HUMAN_STORE) ||
-         (p == PLAYER_COMPUTER && pos > HUMAN_STORE && pos < COMPUTER_STORE))) {
-        op = 12 - pos;
-        if (b[op] > 0) {
-            b[st] = (uint8_t)(b[st] + b[op] + 1);
-            b[op] = 0;
-            b[pos] = 0;
+    if (q != own && *q == 1 && (p == PLAYER_HUMAN ? q < own : q > skip)) {
+        i = 12 - (int)(q - b);
+        taken = b[i];
+        if (taken) {
+            *own += taken + 1;
+            b[i] = 0;
+            *q = 0;
         }
     }
-    if (!board_has_move(b, PLAYER_HUMAN) || !board_has_move(b, PLAYER_COMPUTER)) {
+    if (!(b[0] | b[1] | b[2] | b[3] | b[4] | b[5])
+        || !(b[7] | b[8] | b[9] | b[10] | b[11] | b[12])) {
         board_collect_endgame(b);
         return SOW_GAME_ENDED;
     }
-    return (pos == st) ? SOW_EXTRA_TURN : SOW_TURN_PASSES;
+    return q == own ? SOW_EXTRA_TURN : SOW_TURN_PASSES;
 }
 
 /* Return the absolute value. */
@@ -940,8 +931,12 @@ static int alpha_beta(const uint8_t b[], enum player p, int depth, int alpha,
 
             board_copy(nb, b);
             result = board_sow(nb, mv[i], p);
-            val = alpha_beta(nb, result == SOW_EXTRA_TURN ? p : PLAYER_COMPUTER,
-                             depth - 1, alpha, beta, order);
+            /* Leaves and finished games need no search call. */
+            if (depth == 1 || result == SOW_GAME_ENDED)
+                val = board_score(nb);
+            else
+                val = alpha_beta(nb, result == SOW_EXTRA_TURN ? p : PLAYER_COMPUTER,
+                                 depth - 1, alpha, beta, order);
             if (val < best)
                 best = val;
             if (best < beta)
@@ -956,8 +951,12 @@ static int alpha_beta(const uint8_t b[], enum player p, int depth, int alpha,
 
             board_copy(nb, b);
             result = board_sow(nb, mv[i], p);
-            val = alpha_beta(nb, result == SOW_EXTRA_TURN ? p : PLAYER_HUMAN,
-                             depth - 1, alpha, beta, order);
+            /* Leaves and finished games need no search call. */
+            if (depth == 1 || result == SOW_GAME_ENDED)
+                val = board_score(nb);
+            else
+                val = alpha_beta(nb, result == SOW_EXTRA_TURN ? p : PLAYER_HUMAN,
+                                 depth - 1, alpha, beta, order);
             if (val > best)
                 best = val;
             if (best > alpha)

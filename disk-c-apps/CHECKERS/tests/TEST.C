@@ -25,7 +25,7 @@ static void load_board(const char *text)
     int rank = 7, file = 0, p;
     char ch;
 
-    memset(board, 0, sizeof(board));
+    clear_board();
     while (*text && *text != ' ') {
         ch = *text++;
         if (ch == '/') {
@@ -435,7 +435,7 @@ static void search_restoration(int depth)
     int old_side, old_clock, old_count, old_eval;
     Move m;
 
-    memcpy(before, board, sizeof(board));
+    memcpy(before, board, BOARD_BYTES);
     memcpy(old_history, history, sizeof(history));
     old_side = side;
     old_clock = halfclock;
@@ -444,7 +444,7 @@ static void search_restoration(int depth)
     check(choose_move(&m, depth), "search returns a move");
     check(completed_depth > 0 && completed_depth <= depth
           && node_count <= NODE_LIMIT, "bounded, completed minimax iteration");
-    check(memcmp(before, board, sizeof(board)) == 0
+    check(memcmp(before, board, BOARD_BYTES) == 0
           && memcmp(old_history, history, sizeof(history)) == 0
           && side == old_side && halfclock == old_clock
           && history_count == old_count && eval_white == old_eval,

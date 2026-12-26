@@ -257,7 +257,7 @@ static void gameplay_tests(void)
     play_move(&m);
     assert(side == WHITE && !game_over && !engine_failed);
     reset_output();
-    memcpy(before, board, sizeof(board));
+    memcpy(before, board, BOARD_BYTES);
     memcpy(before_history, history, sizeof(history));
     sound_available = 1;
     sound_requests = 0;
@@ -269,7 +269,7 @@ static void gameplay_tests(void)
     show_tip();
     assert(sound_requests == 1 && !memchr(output, '\a', output_count));
     assert(hint_from >= 0 && hint_to >= 0 && tip_move[0]);
-    assert(memcmp(before, board, sizeof(board)) == 0);
+    assert(memcmp(before, board, BOARD_BYTES) == 0);
     assert(memcmp(before_history, history, sizeof(history)) == 0);
     assert(side == WHITE && selected_square == -1);
     tip_source = hint_from;
@@ -278,7 +278,7 @@ static void gameplay_tests(void)
     reset_output();
     for (p = KNIGHT; p <= QUEEN; ++p) {
         new_position();
-        memset(board, 0, sizeof(board));
+        clear_board();
         board[7] = KING;
         board[119] = -KING;
         board[96] = PAWN;
@@ -303,10 +303,10 @@ static void gameplay_tests(void)
     assert(side == WHITE && board[20] == PAWN && !game_over);
     handle_action('3');
     assert(level == 3);
-    memcpy(before, board, sizeof(board));
+    memcpy(before, board, BOARD_BYTES);
     queue("q");
     show_tip();
-    assert(quit_requested && memcmp(before, board, sizeof(board)) == 0);
+    assert(quit_requested && memcmp(before, board, BOARD_BYTES) == 0);
     reset_output();
     quit_requested = 0;
     queue("qn");
@@ -335,7 +335,7 @@ static void save_tests(void)
     wins = 3;
     losses = 2;
     draws = 1;
-    memcpy(saved_board, board, sizeof(board));
+    memcpy(saved_board, board, BOARD_BYTES);
     memcpy(saved_history, history, sizeof(history));
     memcpy(saved_last, last_move, sizeof(last_move));
     saved_count = history_count;
@@ -353,7 +353,7 @@ static void save_tests(void)
     start_game();
     wins = losses = draws = 0;
     assert(load_game());
-    assert(memcmp(board, saved_board, sizeof(board)) == 0);
+    assert(memcmp(board, saved_board, BOARD_BYTES) == 0);
     assert(history_count == saved_count && full_moves == saved_moves);
     assert(memcmp(history, saved_history, (size_t)saved_count * POSITION_BYTES) == 0);
     assert(strcmp(last_move, saved_last) == 0);

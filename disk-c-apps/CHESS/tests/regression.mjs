@@ -48,13 +48,14 @@ const symbols = fs.readFileSync(path.join(build, 'CHESS.SYM'), 'utf8');
 const bssEnd = symbols.match(/([0-9A-F]{4})\s+__BSSE\b/);
 assert(bssEnd && parseInt(bssEnd[1], 16) + 4096 < 0xf000,
     'Code, static storage and reserved stack must fit CP/M memory');
-const core = path.join(repo, 'altair8800');
+const core = path.join(dcc, 'src/dcc_debug_host');
+const hardware = path.join(core, 'hardware');
 const memory = path.join(work, 'memory.o');
-run(process.env.CC ?? 'cc', ['-I' + core, '-c', path.join(core, 'memory.c'), '-o', memory]);
+run(process.env.CC ?? 'cc', ['-I' + hardware, '-c', path.join(hardware, 'memory.c'), '-o', memory]);
 const fixture = path.join(work, 'chess-z80');
 run(process.env.CXX ?? 'c++', ['-x', 'c++', '-std=c++17', '-O2',
     '-Wall', '-Wextra', '-Werror', '-DALTAIR_X80_HOST_TEST=1',
-    '-I' + core, '-I' + path.join(core, 'x80_compat'),
+    '-I' + core, '-I' + hardware, '-I' + path.join(hardware, 'x80_compat'),
     path.join(here, 'Z80.CPP'), path.join(core, 'cpu_x80_adapter.cpp'),
     path.join(core, 'x80.cxx'), '-x', 'none', memory, '-o', fixture]);
 console.log(run(fixture, [path.join(build, 'CHESS')], work).trim());

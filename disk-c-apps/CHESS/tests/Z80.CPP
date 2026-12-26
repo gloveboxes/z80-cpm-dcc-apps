@@ -15,6 +15,9 @@ extern "C" {
 }
 #include "x80.hxx"
 
+/* Free memory between the program's static data and the CP/M entry: test
+ * buffers, then the 4 KB stack. main() checks that the program ends below. */
+static const uint16_t SCRATCH = 0xd400, STACK_TOP = 0xefc0;
 static z80_t cpu;
 static uint8_t no_in() { return 0; }
 static void no_out(uint8_t) {}
@@ -85,7 +88,7 @@ static uint16_t call(const std::string &name, const std::vector<uint16_t> &args 
                      bool report = false)
 {
     assert(functions.count(name));
-    reg.sp = 0xe000;
+    reg.sp = STACK_TOP;
     memory[reg.sp] = 0xf0;
     memory[reg.sp + 1] = 0xff;
     for (unsigned i = 0; i < args.size(); ++i) {
@@ -122,10 +125,10 @@ static uint16_t call(const std::string &name, const std::vector<uint16_t> &args 
             x80_emulate(1);
         }
     }
-    assert(0xe000 - lowest_sp < 4096);
+    assert(STACK_TOP - lowest_sp < 4096);
     if (report)
         printf("Z80 %s: %u instructions, %u stack bytes\n",
-               name.c_str(), steps, 0xe000 - lowest_sp);
+               name.c_str(), steps, STACK_TOP - lowest_sp);
     return reg.H();
 }
 
@@ -140,8 +143,8 @@ static void console_tests()
 {
     call("cursor", {5, 18});
     const std::string text = "$\r\n";
-    std::memcpy(memory + 0xc000, text.c_str(), text.size() + 1);
-    call("write_text", {0xc000});
+    std::memcpy(memory + SCRATCH, text.c_str(), text.size() + 1);
+    call("write_text", {SCRATCH});
     call("write_number", {0});
     call("write_byte", {' '});
     call("write_number", {32767});
@@ -153,8 +156,8 @@ static void console_tests()
     output.clear();
     std::string boundary(2047, '.');
     boundary += "\033[31m$-32768";
-    std::memcpy(memory + 0xc000, boundary.c_str(), boundary.size() + 1);
-    call("write_text", {0xc000});
+    std::memcpy(memory + SCRATCH, boundary.c_str(), boundary.size() + 1);
+    call("write_text", {SCRATCH});
     call("console_flush");
     assert(output == boundary);
     output.clear();
@@ -178,13 +181,13 @@ static void search_tests()
 {
     for (uint16_t level = 1; level <= 3; ++level) {
         call("new_position");
-        call("position_key", {0xc000});
-        assert(call("choose_move", {0xc100, uint16_t(level + 2)}, true) == 1);
-        call("position_key", {0xc040});
-        assert(std::memcmp(memory + 0xc000, memory + 0xc040, 35) == 0);
+        call("position_key", {SCRATCH});
+        assert(call("choose_move", {SCRATCH + 0x100, uint16_t(level + 2)}, true) == 1);
+        call("position_key", {SCRATCH + 0x40});
+        assert(std::memcmp(memory + SCRATCH, memory + SCRATCH + 0x40, 35) == 0);
         assert(call("generate_known", {0, 0, 0}) == 20);
         printf("Z80 level %u legal choice: %u-%u\n",
-               level, memory[0xc100], memory[0xc101]);
+               level, memory[SCRATCH + 0x100], memory[SCRATCH + 0x101]);
     }
     puts("Z80 levels 1/2/3 (depths 3/4/5), bounded stack and search restoration PASS");
 }
@@ -214,15 +217,15 @@ static void gameplay_tests()
                 output.substr(output.size() > 800 ? output.size() - 800 : 0).c_str());
     assert(output.find("e2-e4") != std::string::npos);
     assert(call("generate_known", {0, 0, 0}) == 20);
-    assert(call("choose_move", {0xc100, 2}) == 1);
+    assert(call("choose_move", {SCRATCH + 0x100, 2}) == 1);
     output.clear();
-    call("play_move", {0xc100});
+    call("play_move", {SCRATCH + 0x100});
     assert(output.find("Your turn (White)") != std::string::npos);
-    call("position_key", {0xc000});
+    call("position_key", {SCRATCH});
     output.clear();
     call("show_tip");
-    call("position_key", {0xc040});
-    assert(std::memcmp(memory + 0xc000, memory + 0xc040, 35) == 0);
+    call("position_key", {SCRATCH + 0x40});
+    assert(std::memcmp(memory + SCRATCH, memory + SCRATCH + 0x40, 35) == 0);
     assert(output.find("TIP: move to the * square") != std::string::npos);
     call("handle_action", {' '});
     keys = {27, '[', 'A'};
@@ -255,8 +258,8 @@ static void promotion_tests()
     for (uint16_t piece = 2; piece <= 5; ++piece) {
         call("start_game");
         for (const auto &move : opening) {
-            std::memcpy(memory + 0xc100, move, 4);
-            call("play_move", {0xc100});
+            std::memcpy(memory + SCRATCH + 0x100, move, 4);
+            call("play_move", {SCRATCH + 0x100});
             output.clear();
         }
         for (unsigned i = 0; i < 5; ++i) call("handle_action", {256});
@@ -268,10 +271,10 @@ static void promotion_tests()
         assert(output.find("PROMOTE: 1 Queen") != std::string::npos);
         call("handle_action", {uint16_t('6' - piece)});
         assert(output.find(std::string("b7-a8") + "NBRQ"[piece - 2]) != std::string::npos);
-        call("position_key", {0xc000});
-        assert((memory[0xc000 + 28] & 15) == piece);
-        assert((memory[0xc000 + 24] >> 4) == 0);
-        assert(memory[0xc000 + 32] == 0);
+        call("position_key", {SCRATCH});
+        assert((memory[SCRATCH + 28] & 15) == piece);
+        assert((memory[SCRATCH + 24] >> 4) == 0);
+        assert(memory[SCRATCH + 32] == 0);
         output.clear();
     }
     puts("Z80 all four keyboard promotion choices PASS");
@@ -310,6 +313,7 @@ int main(int argc, char **argv)
         if (symbol.first.compare(0, 6, "CHESS:") == 0)
             functions[symbol.first.substr(6)] = symbol.second;
     functions["main"] = symbols.at("_MAIN");
+    assert(symbols.at("__BSSE") < SCRATCH);
     std::memset(memory, 0, 65536);
     std::memcpy(memory + 0x100, image.data(), image.size());
     memory[5] = 0xc3;
