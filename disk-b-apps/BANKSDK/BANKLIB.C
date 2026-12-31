@@ -357,15 +357,7 @@ unsigned int bank_library_open(const char *filename)
         return fail(BL_ARGUMENT);
     /* The export table is unused until LOAD, so it holds the BIOS record. */
 #define capabilities (*(bank_bios_info_t *)table)
-    if (bank_bios_version() != BMBIOS_ABI || !bank_bios_query(&capabilities) ||
-        capabilities.bytes != 48 || capabilities.revision != 1 ||
-        capabilities.abi != BMBIOS_ABI ||
-        (capabilities.features & BANK_BIOS_FEATURES) != BANK_BIOS_FEATURES ||
-        capabilities.allocator_revision != BMBIOS_CALL_REVISION ||
-        capabilities.library_request_bytes != sizeof(request) ||
-        capabilities.frame_bytes != BL_FRAME_MAX ||
-        capabilities.signature_bytes != BL_SIGNATURE_MAX ||
-        !capabilities.export_count || capabilities.export_count > 8)
+    if (!bank_bios_query(&capabilities))
         return fail(BL_ABI);
     library_request = capabilities.library_request;
     image_origin = capabilities.image_origin;

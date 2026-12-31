@@ -47,7 +47,15 @@ class DXSVCStripTest(unittest.TestCase):
                 '#include "DXSVC.H"\n'
                 'int main(void) { return snd_preset(1, SND_COIN) == 0; }\n',
             )
-            for name in ("_dx_getenv", "_dx_setenv", "_dx_pollmodels",
+            led, _ = self.build(
+                directory, "led",
+                '#include "DXSVC.H"\nint main(void) { return led_dec(1); }\n',
+            )
+            self.assertIn(";@dcc.lto begin _led_dec", led)
+            self.assertIn(";@dcc.lto begin LED_SEND_WORD", led)
+            for name in ("_led_hex", "_led_text", "_snd_fx", "_dx_getenv"):
+                self.assertNotIn(";@dcc.lto begin " + name, led)
+            for name in ("_led_dec", "LED_SEND_WORD", "_dx_getenv", "_dx_setenv", "_dx_pollmodels",
                          "_dx_reboot", "_snd_fx", "_svc_begin_request"):
                 self.assertNotIn(";@dcc.lto begin " + name, empty)
             self.assertIn(";@dcc.lto begin _dx_getenv", env)

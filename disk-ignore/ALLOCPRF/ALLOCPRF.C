@@ -89,11 +89,6 @@ int main(void)
     printf("%u allocate/free pairs per measurement; bank-1 extent allocation and free.\n", ITERATIONS);
     puts("Times include allocation, free, loop and result checks; no payload copies.");
     puts("Warm-up, size/free-space checks and printing are outside timing.");
-    if (!bank_memory_initialize())
-    {
-        puts("FAIL: matching BIOS ABI 1.0 and allocator firmware required.");
-        return 1;
-    }
     free_before = bank_memory_available();
     if (free_before != BMBIOS_HEAP_BYTES)
     {

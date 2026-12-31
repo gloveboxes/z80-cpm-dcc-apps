@@ -39,7 +39,7 @@ DCC_DIR=/path/to/dcc "$DCC_DIR/dccmake" \
 BDOS shim, mirrored gateway and complete bank-1 resident image, then runs the
 COM file. Only console, disk and the stopwatch port are modeled. It checks
 all 24 patterns over 5,632 bytes, full pool recovery, PRIMEBK1
-direct calls, the unavailable-bank path, timer parser recovery from
+direct calls, timer parser recovery from
 incomplete commands and errors, and simulated 12-hour expiry without falsely
 counting an incomplete iteration. MEMPERF and ALLOCPRF tests use the same
 fixture.
@@ -79,7 +79,7 @@ python3 -m unittest discover -s src/cpm -p 'test_*.py'
 
 The PIO-specific host tests exercise the real PIO C driver through an
 instrumented HAL and execute the assembled 31-word PIO program in a digital
-model. They cover allocation fallback, nested interrupt masking, slow-IN data
+model. They cover allocation failure, nested interrupt masking, slow-IN data
 pin turnaround, bank preservation across bus grants, timeouts, every D0–D7
 value at six clock phases, port aliases, slow-service routing, BUSACK gating
 and a full progress FIFO. The model checks minimum clock pulse lengths and
@@ -91,8 +91,8 @@ code through a BIOS marker and 100 console status/output pairs. Its startup
 interrupt variant checks that the configured frequency is published before
 the clock starts, so the first OUT always resumes the clock.
 
-Phase 10 firmware enables PIO by default. If PIO resources or banked SRAM
-are unavailable, firmware falls back to PWM/software I/O. PIO bank changes
+Phase 9 and 10 firmware always uses PIO and both SRAM banks; if either fails,
+the Z80 stays in reset. PIO bank changes
 briefly extend CLK LOW without invoking ARM; other ports use software
 service. Emulator results are not hardware qualification: rerun BANKED on
 the board after deploying matching firmware and CP/M system image.

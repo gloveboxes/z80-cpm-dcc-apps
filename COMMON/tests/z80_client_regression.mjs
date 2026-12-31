@@ -49,7 +49,7 @@ const results = new Map();
 const client = path.join(repo, 'Apps/COMMON/DXSVC.C');
 const source = fs.readFileSync(client, 'utf8');
 const blocks = source.match(/^#asm\r?\n[\s\S]*?^#endasm\r?$/gm);
-assert.equal(blocks?.length, 3, 'Expected framing, transport and speaker assembly blocks');
+assert.equal(blocks?.length, 4, 'Expected framing, transport, speaker and LED assembly blocks');
 const reference = path.join(work, 'DXREF.C');
 fs.writeFileSync(reference, '#define DXSVC_C_REFERENCE 1\n' +
     blocks.reduce((text, block) => text.replace(block, ''), source));

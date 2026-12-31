@@ -164,11 +164,6 @@ int main(void)
         puts("FAIL: embedded prime code does not fit the relocation buffer.");
         return 1;
     }
-    if (!bank_memory_initialize())
-    {
-        puts("FAIL: banked SRAM/BIOS unavailable.");
-        return 1;
-    }
 
     free_before = bank_memory_available();
     code = bank_memory_allocate(code_bytes);

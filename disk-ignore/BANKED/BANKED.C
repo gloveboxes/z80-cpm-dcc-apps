@@ -220,11 +220,6 @@ int main(void)
     unsigned long cycle;
     int result, duration_done;
 
-    if (!bank_memory_initialize())
-    {
-        puts("BANKED: banked SRAM unavailable; check A16 wiring and firmware.");
-        return 1;
-    }
     puts("BANKED: resetting shared bank-1 heap (all old handles invalid).");
     if (!bank_memory_reset())
         return 1;

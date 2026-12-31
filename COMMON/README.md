@@ -56,6 +56,21 @@ checks at each convenience call.
 | `svc_random_u16()` | Full unsigned 16-bit value, including zero |
 | `svc_access_stopwatch(stopwatch_id, operation, response)` | Port 23: reset (0), seconds (1), milliseconds (2); four little-endian response bytes |
 
+### LED display
+
+Port 22 drives the optional four-character, 14-segment HT16K33 display. A call
+never waits for the display and returns 1 if sent or 0 if skipped. Values that do not
+fit are rejected before any port access; with no display, a call costs one IN.
+
+| Helper | Shows |
+| --- | --- |
+| `led_present()` | Nothing; returns 1 if a display answered at startup |
+| `led_dec(value)` | Decimal -999 to 9999, right aligned |
+| `led_hex(value)` | Four hex digits, `0000` to `FFFF`; pass unsigned values |
+| `led_text(text)` | Up to four printable characters, left aligned; `.` lights the previous character's point, so `"12.34"` fits |
+| `led_clear()` | Blank |
+| `led_bright(level)` | Brightness 0 to 15 |
+
 ### Dedicated timers
 
 The three timer/stopwatch functions use dedicated port 23 instead of framed

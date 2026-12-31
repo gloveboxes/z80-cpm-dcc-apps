@@ -5,7 +5,6 @@ typedef unsigned int bank_memory_handle_t;
 typedef bank_memory_handle_t bhandle;
 
 /* Descriptive names map to six-character M80/L80 public symbols. */
-#define bank_memory_initialize binit
 #define bank_memory_reset breset
 #define bank_memory_allocate bmalloc
 #define bank_memory_free bfree
@@ -16,7 +15,6 @@ typedef bank_memory_handle_t bhandle;
 #define bank_memory_read bread
 #define bank_memory_write bwrite
 
-int bank_memory_initialize(void);
 int bank_memory_reset(void); /* Destructive: invalidate all shared-pool handles. */
 bank_memory_handle_t bank_memory_allocate(unsigned int bytes);
 int bank_memory_free(bank_memory_handle_t handle);

@@ -40,7 +40,6 @@ identifiers, but M80/L80 retain only six significant external-symbol characters
 
 | Memory API | Linker symbol |
 | --- | --- |
-| `bank_memory_initialize` | `binit` |
 | `bank_memory_allocate` | `bmalloc` |
 | `bank_memory_free` | `bfree` |
 | `bank_memory_size` | `bsize` |
@@ -60,8 +59,8 @@ validates the epoch follows them.
 
 `bank_memory_handle_t` names the bank-offset handle type. Raw BIOS operations use the `bank_bios_*` names declared in
 [BIOSBANK.H](BIOSBANK.H). Prefer the checked `bank_memory_*` operations for
-allocation-backed buffers. Raw BIOS calls require a successful
-`bank_bios_version()` capability check first.
+allocation-backed buffers. Banked memory is always present, so no call needs
+initialization or a capability check.
 
 ## Contracts and errors
 
@@ -75,16 +74,15 @@ allocation-backed buffers. Raw BIOS calls require a successful
 - Export-name buffers need at least nine bytes. Signature buffers have an
   explicit capacity, at most 256 bytes. Raw call bodies are at most 256 bytes;
   prefer the generated typed wrappers over constructing frames manually.
-- Memory initialization validates INFO version 1.0 and a versioned capability
-  query. Applications do not inspect private resident signatures or tables.
+- Applications do not inspect private resident signatures or tables.
   `bank_bios_query()` discovers pool geometry, byte-copy entries and the
   structured library service. `bank_bios_library_control()` submits its
   versioned 32-byte request without exposing loader-private mailboxes and
   reads the response back. `bank_bios_library_invoke()` submits a CALL, whose
   status returns from the gateway and whose results return in the call frame,
   without reading the record back.
-  Initialization does not reset the pool, so memory and library APIs can be
-  initialized in either order without destroying the current app's leases.
+  Memory and library APIs can be used in either order; opening a library does
+  not reset the pool.
 - Memory operations return zero on failure; allocation returns a nonzero
   handle, while size/available report bytes. `bank_memory_free(0)` succeeds.
   `bank_memory_reset()` is destructive to every allocation in the shared pool.

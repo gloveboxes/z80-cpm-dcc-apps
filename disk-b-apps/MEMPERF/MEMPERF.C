@@ -21,19 +21,6 @@ typedef struct {
     unsigned long read_ms;
 } timings;
 
-static void explain_bank_failure(void)
-{
-    if (memcmp((void *)BMBIOS_SIGNATURE, "BMX1", 4) ||
-        *(unsigned char *)BMBIOS_VERSION != BMBIOS_ABI_MAJOR)
-    {
-        puts("BIOS bank extension descriptor missing or does not match ABI 1.0.");
-        return;
-    }
-    printf("Banked SRAM unavailable: INFO %04x, status %u.\n",
-           bank_bios_version(), bank_memory_last_error());
-    puts("Install matching firmware and CP/M system image, then restart.");
-}
-
 static unsigned char expected_byte(unsigned int offset)
 {
     return (unsigned char)((offset & 255U) ^ (offset >> 8) ^ 0x5AU);
@@ -218,12 +205,6 @@ int main(void)
     puts("Base RAM uses two 2 KiB buffer regions; neither code nor CP/M is overwritten.");
     puts("Timing: port 0x17, stopwatch 0, whole milliseconds; no output while timing.");
     puts("32 repeats move 128 KiB per direction to reduce 1 ms rounding noise.");
-    if (!bank_memory_initialize())
-    {
-        puts("FAIL: banked SRAM unavailable; check BIOS, firmware and A16 wiring.");
-        explain_bank_failure();
-        return 1;
-    }
     free_before = bank_memory_available();
     data = bank_memory_allocate(TEST_BYTES);
     if (!data)

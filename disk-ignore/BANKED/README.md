@@ -40,16 +40,12 @@ comparison prints `FAIL` and exits.
 Timer startup first recovers the port parser with IN followed by OUT zero,
 so a previous application's incomplete command cannot affect the countdown.
 
-If A16 is not wired, it reports banked SRAM unavailable without switching the
-CPU out of its base memory.
-
 ```c
 #include "BANKMEM.H"
 
 bhandle record;
 unsigned char chunk[256];
 
-if (!binit()) { /* firmware or wiring unavailable */ }
 record = bmalloc(4096);
 if (record) {
     /* Fill chunk in ordinary C, then copy it into the allocation. */
@@ -60,7 +56,7 @@ if (record) {
 ```
 
 Check each function's result in real applications. `bmalloc(0)` returns zero;
-`bfree(0)` succeeds. `bread`, `bwrite`, `bfree`, `binit` and `breset` return 1
+`bfree(0)` succeeds. `bread`, `bwrite`, `bfree` and `breset` return 1
 for success, 0 for failure. `bsize` reports the rounded allocation capacity,
 and `bavail` reports total free bytes (fragmentation can prevent a request
 smaller than that total). Transfers may reach any byte within the rounded
@@ -81,12 +77,10 @@ IX/IY and interrupt state. No BDOS or base-bank C stack access runs there.
 Payload copies still use 16-byte register bursts through READ/WRITE. Partial
 transfers use a 16-byte bank-0 buffer. CP/M's DMA area is untouched.
 
-`binit` checks the BIOS ABI 1.0 descriptor, INFO and the capability query. `breset`
-invalidates all pool allocations without changing the loaded library.
+`breset` invalidates all pool allocations without changing the loaded library.
 Before every CCP-launched `.COM`, CP/M reclaims the full shared pool and
 invalidates the previous app's library and token state. This also recovers
-allocations abandoned by an app that returns without warm boot. `binit`
-does not reset live allocations. One application owns the shared pool.
+allocations abandoned by an app that returns without warm boot. One application owns the shared pool.
 
 Install matching **ABI 1.0 firmware, boot package, drive A system records and
 rebuilt COM files** together. INFO reports `0100h`, heap start `C800h`, and

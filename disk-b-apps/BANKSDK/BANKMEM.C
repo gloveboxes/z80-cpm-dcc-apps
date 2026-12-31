@@ -5,12 +5,6 @@
 #include "BANKMEM.H"
 #include "BIOSBANK.H"
 
-/* Capability is stable for this program's lifetime; avoid a trapped IN for
- * every chunk. Heap metadata itself remains entirely in bank 1. The flag is
- * public (six-character bmrdy) so the transfer adapter can test it directly. */
-#define bank_ready bmrdy
-unsigned char bank_ready;
-static bank_bios_info_t capabilities;
 /* Call is a direct BIOS alias, so all memory APIs share status. */
 extern unsigned int bmres;
 
@@ -19,48 +13,15 @@ unsigned int bank_memory_last_error(void)
     return bmres;
 }
 
-int bank_memory_initialize(void)
-{
-    bank_ready = 0;
-    bmres = BANK_BIOS_UNAVAILABLE;
-    if (memcmp((void *)BMBIOS_SIGNATURE, "BMX1", 4) ||
-        *(unsigned char *)BMBIOS_VERSION != BMBIOS_ABI_MAJOR ||
-        *(unsigned char *)BMBIOS_MINOR < BMBIOS_ABI_MINOR)
-        return 0;
-    if (bank_bios_version() != BMBIOS_ABI)
-        return 0;
-    if (!bank_bios_query(&capabilities))
-        return 0;
-    if (capabilities.bytes != 48 || capabilities.revision != 1 ||
-        capabilities.abi != BMBIOS_ABI ||
-        (capabilities.features & BANK_BIOS_FEATURES) != BANK_BIOS_FEATURES ||
-        capabilities.allocator_revision != BMBIOS_CALL_REVISION ||
-        capabilities.checked_read != BMBIOS_CHECKED_READ ||
-        capabilities.checked_write != BMBIOS_CHECKED_WRITE ||
-        !capabilities.allocation_bytes ||
-        (capabilities.allocation_bytes & (capabilities.allocation_bytes - 1U)))
-    {
-        bmres = BANK_BIOS_UNAVAILABLE;
-        return 0;
-    }
-    bank_ready = 1;
-    bmres = BANK_BIOS_OK;
-    return 1;
-}
-
 int bank_memory_reset(void)
 {
-    if (!bank_memory_initialize())
-        return 0;
     return bank_bios_reset();
 }
 
 bank_memory_handle_t bank_memory_allocate(unsigned int bytes)
 {
     unsigned int handle;
-    if (!bank_ready && !bank_memory_initialize())
-        return 0;
-    if (!bytes || bytes > capabilities.pool_bytes)
+    if (!bytes || bytes > BMBIOS_HEAP_BYTES)
     {
         bmres = BANK_BIOS_ARGUMENT;
         return 0;
@@ -72,9 +33,7 @@ bank_memory_handle_t bank_memory_allocate(unsigned int bytes)
 unsigned int bank_memory_size(bank_memory_handle_t handle)
 {
     unsigned int bytes;
-    if (!bank_ready && !bank_memory_initialize())
-        return 0;
-    if (!handle || (handle & (capabilities.allocation_bytes - 1U)))
+    if (!handle || (handle & (BMBIOS_EXTENT_BYTES - 1U)))
     {
         bmres = BANK_BIOS_HANDLE;
         return 0;
@@ -85,12 +44,7 @@ unsigned int bank_memory_size(bank_memory_handle_t handle)
 
 unsigned int bank_memory_available(void)
 {
-    if (!bank_ready && !bank_memory_initialize())
-        return 0;
-    {
-        unsigned int bytes = bank_bios_available();
-        return bytes;
-    }
+    return bank_bios_available();
 }
 
 int bank_memory_free(bank_memory_handle_t handle)
@@ -100,8 +54,6 @@ int bank_memory_free(bank_memory_handle_t handle)
         bmres = BANK_BIOS_OK;
         return 1;
     }
-    if (!bank_ready && !bank_memory_initialize())
-        return 0;
     return bank_bios_free(handle);
 }
 
@@ -126,14 +78,6 @@ _bwrite:
 	public _bxfer
 _bxfer:
 	push af
-	ld a,(_bmrdy)
-	or a
-	jr nz,BX_READY
-	call _binit
-	ld a,h
-	or l
-	jr z,BX_DONE
-BX_READY:
 	ld hl,4
 	add hl,sp
 	ld a,(hl)
@@ -188,7 +132,6 @@ BX_ARGUMENT:
 BX_STATUS:
 	ld (_bmres),hl
 	ld hl,0
-BX_DONE:
 	pop af
 	ret
 ;@dcc.lto end _bxfer

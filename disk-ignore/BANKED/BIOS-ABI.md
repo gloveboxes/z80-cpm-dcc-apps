@@ -1,14 +1,14 @@
 # Banked-memory BIOS extension ABI 1.0
 
-Call the mirrored gateway from bank 0. Check `BMX1` at `FF09h`, major 1 at
-`FF0Dh`, minor 0 at `FF0Eh`, and a successful INFO call. Firmware and the CP/M
+Call the mirrored gateway from bank 0. Banked memory is always present, so no
+check is needed first. Firmware and the CP/M
 system image must be deployed together.
 
 | Address | Entry | Registers and result |
 | --- | --- | --- |
 | `FF00h` | READ | HL=bank-0 buffer, DE=bank-1 address, BC=length |
 | `FF03h` | WRITE | HL=bank-0 buffer, DE=bank-1 address, BC=length |
-| `FF06h` | INFO | HL=`0100h`, DE=`C800h`, BC=`1600h` on success |
+| `FF06h` | INFO | HL=`0100h`, DE=`C800h`, BC=`1600h` |
 | `FF10h` | Service | E=operation, HL=argument/result |
 
 READ/WRITE require lengths divisible by 16 and ranges ending no later than
@@ -57,4 +57,4 @@ and [LIBDEMO example](../LIBDEMO/README.md) for the full design.
 
 Boot logs separately report bank-1 load and verify progress through
 `8960/8960`. On success they report the BDOS, loader and extent allocator as
-ready. A failed isolation probe or readback leaves bank 1 disabled.
+ready. A failed isolation probe or readback stops the boot.

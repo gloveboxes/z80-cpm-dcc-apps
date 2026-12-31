@@ -489,6 +489,44 @@ void snd_wait(void);
 int snd_event(void);
 /** @} */
 
+/**
+ * @name LED display API
+ *
+ * Optional four-character, 14-segment HT16K33 display on port 22 (0x16).
+ * Calls never wait for the display: the supervisor converts and shows the
+ * newest value, so rapid updates may skip intermediate values. Each returns 1
+ * if sent, or 0 if skipped. A value that does not fit is skipped without any
+ * port access; with no display attached, a call costs one IN.
+ * @{
+ */
+/** Dedicated LED display I/O port (0x16); independent of services. */
+#define LED_PORT 22
+
+/** Return 1 if a display answered at startup, otherwise 0. */
+int led_present(void);
+
+/** Show a right-aligned decimal number, -999..9999. Accepts any integer type. */
+int led_dec(long value);
+
+/**
+ * Show four hexadecimal digits, 0000..FFFF. Pass unsigned values: a negative
+ * int widens to 32 bits and is skipped.
+ */
+int led_hex(unsigned long value);
+
+/**
+ * Show up to four printable ASCII characters, left aligned. A '.' lights the
+ * decimal point of the character before it, so "12.34" fits.
+ */
+int led_text(const char *text);
+
+/** Blank the display. */
+#define led_clear() led_text("")
+
+/** Set the brightness, 0 (dimmest) to 15; it starts at 7. */
+int led_bright(int level);
+/** @} */
+
 /* ENV text values and asynchronous Ollama model discovery.
  * Model poll returns state 0 idle, 1 waiting, 2 ready, 3 failed, or a
  * negative service error. text receives CSV on ready or a diagnostic on

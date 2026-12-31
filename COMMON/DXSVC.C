@@ -1183,6 +1183,139 @@ int snd_event(void)
 }
 #endif
 
+/* LED display packets: an IN restarts framing and reports the display, then
+ * each byte is one OUT. Values that do not fit return before any port access.
+ */
+#if defined(_DCC_) && !defined(DXSVC_C_REFERENCE) && !defined(__INTELLISENSE__) && !defined(__clang__)
+#asm
+;@dcc.lto begin _led_dec
+	public _led_dec
+_led_dec:
+	; The high word must be 0 (0..9999) or FFFFh (-999..-1).
+	ld hl,2
+	add hl,sp
+	ld e,(hl)
+	inc hl
+	ld d,(hl)
+	inc hl
+	ld a,(hl)
+	inc hl
+	cp (hl)
+	jp nz,LED_SKIP
+	ld hl,55536
+	or a
+	jr z,LED_DEC_RANGE
+	inc a
+	jp nz,LED_SKIP
+	ld hl,64536
+	or a
+	sbc hl,de
+	jp nc,LED_SKIP
+	jr LED_DEC_SEND
+LED_DEC_RANGE:
+	add hl,de
+	jp c,LED_SKIP
+LED_DEC_SEND:
+	ld b,1
+	jp LED_SEND_WORD
+;@dcc.lto end _led_dec
+
+;@dcc.lto begin _led_hex
+	public _led_hex
+_led_hex:
+	ld hl,2
+	add hl,sp
+	ld e,(hl)
+	inc hl
+	ld d,(hl)
+	inc hl
+	ld a,(hl)
+	inc hl
+	or (hl)
+	jp nz,LED_SKIP
+	ld b,2
+	jp LED_SEND_WORD
+;@dcc.lto end _led_hex
+
+;@dcc.lto begin LED_SEND_WORD
+LED_SEND_WORD:
+	in a,(22)
+	dec a
+	jr nz,LED_SKIP
+	ld a,b
+	out (22),a
+	ld a,e
+	out (22),a
+	ld a,d
+	out (22),a
+	ld hl,1
+	ret
+LED_SKIP:
+	ld hl,0
+	ret
+;@dcc.lto end LED_SEND_WORD
+#endasm
+#else
+static int led_send_word(int operation, unsigned value)
+{
+    if (!led_present())
+        return 0;
+    outp(LED_PORT, operation);
+    outp(LED_PORT, value & 255);
+    outp(LED_PORT, (value >> 8) & 255);
+    return 1;
+}
+
+int led_dec(long value)
+{
+    if (value < -999L || value > 9999L)
+        return 0;
+    return led_send_word(1, (unsigned)value);
+}
+
+int led_hex(unsigned long value)
+{
+    if (value > 0xffffUL)
+        return 0;
+    return led_send_word(2, (unsigned)value);
+}
+#endif
+
+int led_present(void)
+{
+    return inp(LED_PORT) == 1;
+}
+
+int led_text(const char *text)
+{
+    unsigned char cells[4];
+    int count = 0, character, i;
+
+    while ((character = *text++) != 0) {
+        if (character == '.' && count && cells[count - 1] < 128)
+            cells[count - 1] |= 128;
+        else if (count == 4 || character < 32 || character > 126)
+            return 0;
+        else
+            cells[count++] = character;
+    }
+    if (!led_present())
+        return 0;
+    outp(LED_PORT, 3);
+    for (i = 0; i < 4; ++i)
+        outp(LED_PORT, i < count ? cells[i] : ' ');
+    return 1;
+}
+
+int led_bright(int level)
+{
+    if (level < 0 || level > 15 || !led_present())
+        return 0;
+    outp(LED_PORT, 4);
+    outp(LED_PORT, level);
+    return 1;
+}
+
 int svc_env_get(const char *key, char *value, int capacity)
 {
     unsigned char req[17];
