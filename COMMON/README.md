@@ -2,7 +2,8 @@
 
 `DXSVC.C` and `DXSVC.H` implement the
 [ROMLESS-SVC/1 service protocol](../../docs/docs/en/60-programming/01-ROMless-IO-Mapping.md)
-for the current dcc applications.
+and the platform's sound, LED display and banked-memory APIs for dcc
+applications.
 
 For new games, read
 [Ctrl-S gameplay lessons and game-local raw console buffering](RAW-CONSOLE.md).
@@ -31,6 +32,7 @@ M80/L80 pipeline links globals by their first six characters, including the
 leading underscore. Public names therefore have distinct first letters after
 `svc_`: for example, `svc_operation_send` and `svc_query_text` do not collide
 with `svc_start_timer`. Preserve this distinction when adding exported helpers.
+Names that would collide are aliased in the header to distinct `dx_` symbols.
 Internal assembly bridges use `io_` names that also avoid C runtime symbols.
 The short API names have been replaced, not retained as aliases; maintained
 callers and tests use the new API.
@@ -55,6 +57,12 @@ checks at each convenience call.
 | `svc_timer_active(timer_id)` | Port 23: 0 expired or 1 running |
 | `svc_random_u16()` | Full unsigned 16-bit value, including zero |
 | `svc_access_stopwatch(stopwatch_id, operation, response)` | Port 23: reset (0), seconds (1), milliseconds (2); four little-endian response bytes |
+
+### Banked memory
+
+`bnk_*` manages checked allocations in SRAM bank 1, `lib_*` loads and calls typed
+bank-1 libraries, and `bio_*` is the raw BIOS adapter under both. See
+[BANKED-MEMORY.md](BANKED-MEMORY.md) for contracts, errors and client setup.
 
 ### LED display
 
@@ -187,7 +195,7 @@ status reads and event handling are assembly. Measured on the real Z80 core
 ## Embedded dcc assembly core
 
 Assembly is the only production transport implementation. The core is embedded
-directly in [DXSVC.C](DXSVC.C) as three dcc `#asm` blocks. Existing app build
+directly in [DXSVC.C](DXSVC.C) as dcc `#asm` blocks. Existing app build
 configurations need no extra source, header or feature flag:
 
 ```sh
@@ -308,6 +316,8 @@ layout, and both assembly ATTN variants' full 1,216-weight conversion.
 
 DCC emits application-strip tags for the C helpers and their module objects.
 The inline assembly routines in `DXSVC.C` have explicit `@dcc.lto` blocks.
+Anonymous string literals get no block and stay in every application, so
+`DXSVC.C` names its strings as static arrays.
 The default `dccmake` build runs `dccrtlstrip --strip-apps` across the app
 and DXSVC, retaining reachable routines and their dependencies. Run
 `python3 -m unittest discover -s Apps/COMMON/tests -p 'test_dxsvc_strip.py' -v`

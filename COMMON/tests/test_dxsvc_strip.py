@@ -1,6 +1,7 @@
 """Verify DXSVC reachability with the actual DCC compiler and linker."""
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -65,8 +66,39 @@ class DXSVCStripTest(unittest.TestCase):
             self.assertNotIn(";@dcc.lto begin _snd_fx", env)
             self.assertIn(";@dcc.lto begin _snd_fx", sound)
             self.assertNotIn(";@dcc.lto begin _dx_getenv", sound)
+            # Untagged data, such as a string literal, would reach every app.
+            self.assertNotRegex(empty, r"(?mi)^\s*(db|dw|ds)\b")
+            memory, _ = self.build(
+                directory, "memory",
+                '#include "DXSVC.H"\nint main(void) { return bnk_free(bnk_alloc(1)); }\n',
+            )
+            library, _ = self.build(
+                directory, "library",
+                '#include "DXSVC.H"\n'
+                'int main(void) { return lib_open("DATA") && lib_close(); }\n',
+            )
+            for name in ("_bnk_alloc", "_bnk_free", "_bio_alloc", "_io_capture_status"):
+                self.assertIn(";@dcc.lto begin " + name, memory)
+            for name in ("_lib_open", "_bnk_read", "_io_transfer_checked",
+                         "_io_submit_request", "_svc_begin_request"):
+                self.assertNotIn(";@dcc.lto begin " + name, memory)
+            for name in ("_lib_open", "_lib_close", "_io_submit_request"):
+                self.assertIn(";@dcc.lto begin " + name, library)
+            for name in ("_bnk_alloc", "_dx_namelib", "_svc_begin_request"):
+                self.assertNotIn(";@dcc.lto begin " + name, library)
             self.assertGreater(env_size, empty_size)
             self.assertGreater(sound_size, empty_size)
+
+    def test_linker_symbols_are_distinct(self):
+        """M80/L80 keep six characters, including dcc's leading underscore."""
+        text = (COMMON / "DXSVC.H").read_text()
+        aliases = dict(re.findall(r"^#define (\w+) (\w+)$", text, re.M))
+        names = re.findall(r"^(?:extern )?[a-z][\w ]*?[ *](\w+)(?:\(|;)", text, re.M)
+        names += re.findall(r"^\tpublic _(\w+)$", (COMMON / "DXSVC.C").read_text(), re.M)
+        symbols = {aliases.get(name, name) for name in names}
+        self.assertTrue({"lib_open", "bio_read", "dx_availbank", "svc_call_service",
+                         "io_capture_status"} <= symbols)
+        self.assertEqual(len({name[:5] for name in symbols}), len(symbols), sorted(symbols))
 
 
 if __name__ == "__main__":

@@ -13,7 +13,7 @@ import time
 
 APPS = Path(__file__).resolve().parent
 ROOT = APPS.parent
-EXCLUDED = re.compile(r'^(build(?:-.+)?|generated|tests?|fixtures?|banksdk)$', re.I)
+EXCLUDED = re.compile(r'^(build(?:-.+)?|generated|tests?|fixtures?)$', re.I)
 NAME = re.compile(r'^[A-Z0-9_]{1,8}\.(COM|LIB|BAS)$')
 
 @dataclass

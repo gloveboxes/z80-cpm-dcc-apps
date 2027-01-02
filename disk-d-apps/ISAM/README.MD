@@ -21,7 +21,7 @@ This follows [LIBDEMO](../../disk-b-apps/LIBDEMO/README.md).
 DCC generates the contracts, host wrappers and bank-1 adapters from
 [ISAMLIB.C](lib/ISAMLIB.C); do not edit generated files.
 Clients link [isclient.c](isclient.c), generated bindings and the shared
-[BANKSDK](../../disk-b-apps/BANKSDK/README.md), **not the engine**.
+[DXSVC SDK](../../COMMON/BANKED-MEMORY.md), **not the engine**.
 Build and deploy the library and clients together. Databases use `DXC4`
 configurations and `DXI4` indexes; create them with DOCGEN.
 
@@ -239,13 +239,13 @@ The reply gives the exact output byte count and row width; it does not
 silently truncate or return a partial prefix. On a database/validation error,
 the caller's output is unchanged. Input selectors and output may alias in
 bank 0 because selectors are transferred first. Bank 1 completes every read
-before one `bread` transfers the result.
+before one `bnk_read` transfers the result.
 
-The client lazily allocates one reusable 4 KiB `bmalloc` lease. Bank 1 accesses
-the registered storage directly. Payloads use one `bwrite`/`bread` per batch,
+The client lazily allocates one reusable 4 KiB `bnk_alloc` lease. Bank 1 accesses
+the registered storage directly. Payloads use one `bnk_write`/`bnk_read` per batch,
 not per record or a series of 256-byte calls. Control frames remain small and
 counted; bulk payloads do not travel inside RPC frames. The client validates
-completion sizes. Writes to the lease first call `bank_library_check()`, so a
+completion sizes. Writes to the lease first call `lib_check()`, so a
 pool reset cannot corrupt or free a subsequent owner's allocation. Reads skip
 that query: the library call that follows validates the pool epoch itself, and a
 stale epoch clears the lease and returns `I_EBANK`.
@@ -493,8 +493,8 @@ conditionals), the logical-record API (`i_rdrec`, `i_uprec`, `i_delrec`,
 `i_findlog`) with its scan counters, the `db_lookup` alias (use `db_pick`), the
 direct-link test programs and the old operation-number gaps. In the client, every
 bulk fetch dropped a library-control epoch query and a redundant size check
-(`bread`/`bwrite` already check sizes and each library call validates the pool
-epoch); lease writes use the new `bank_library_check()`. DOCTOR shrank 640 bytes
+(`bnk_read`/`bnk_write` already check sizes and each library call validates the pool
+epoch); lease writes use the new `lib_check()`. DOCTOR shrank 640 bytes
 and DOCGEN 384 bytes. `ISAM.LIB` is unchanged because it never contained the
 standalone code. Measured on the emulator (T-states, before -> after):
 

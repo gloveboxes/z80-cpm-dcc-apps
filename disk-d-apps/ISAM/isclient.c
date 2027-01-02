@@ -3,11 +3,10 @@
 #include "string.h"
 #include "isam.h"
 #include "API.H"
-#include "BANKLIB.H"
-#include "BANKMEM.H"
+#include "DXSVC.H"
 
 static int opened;
-static bank_memory_handle_t bulk_handle;
+static bnk_handle_t bulk_handle;
 
 static int bank_fail(const char *what, unsigned code)
 {
@@ -17,8 +16,8 @@ static int bank_fail(const char *what, unsigned code)
 
 static int transport_result(int result)
 {
-    unsigned error = bank_library_last_error();
-    return error == BL_OK ? result : bank_fail("bank transport failed", error);
+    unsigned error = lib_last_error();
+    return error == LIB_OK ? result : bank_fail("bank transport failed", error);
 }
 
 /* A macro so its early returns leave the caller directly. */
@@ -57,9 +56,9 @@ int db_open(const char *configuration)
     int rc;
     if (opened || bulk_handle)
         return bank_fail("session is already open or needs buffer cleanup", 0);
-    if (!bank_library_open("ISAM.LIB"))
+    if (!lib_open("ISAM.LIB"))
     {
-        printf("Cannot load ISAM.LIB: bank error %u\r\n", bank_library_last_error());
+        printf("Cannot load ISAM.LIB: bank error %u\r\n", lib_last_error());
         return I_EBANK;
     }
     opened = 1;
@@ -96,11 +95,11 @@ int db_table(const char *name)
 /* The lease is valid only while its library session and pool epoch are. */
 static int lease_live(void)
 {
-    if (bank_library_check())
+    if (lib_check())
         return I_OK;
     /* RESET may give this address to another owner. */
     bulk_handle = 0;
-    return bank_fail("bulk buffer lease is stale", bank_library_last_error());
+    return bank_fail("bulk buffer lease is stale", lib_last_error());
 }
 
 static int release_bulk(void)
@@ -109,8 +108,8 @@ static int release_bulk(void)
         return I_OK;
     if (lease_live() != I_OK)
         return I_EBANK;
-    if (!bank_memory_free(bulk_handle))
-        return bank_fail("buffer release failed", bank_memory_last_error());
+    if (!bnk_free(bulk_handle))
+        return bank_fail("buffer release failed", bnk_last_error());
     bulk_handle = 0;
     return I_OK;
 }
@@ -121,8 +120,8 @@ int db_close(void)
     rc = release_bulk();
     if (opened)
     {
-        if (!bank_library_close())
-            rc = bank_fail("library unload failed", bank_library_last_error());
+        if (!lib_close())
+            rc = bank_fail("library unload failed", lib_last_error());
         opened = 0;
     }
     return rc;
@@ -136,9 +135,9 @@ static int ensure_bulk(int writing)
         return bank_fail("library is not open", 0);
     if (bulk_handle)
         return writing ? lease_live() : I_OK;
-    bulk_handle = bank_memory_allocate(DB_BULK_BYTES);
+    bulk_handle = bnk_alloc(DB_BULK_BYTES);
     if (!bulk_handle)
-        return bank_fail("bulk allocation failed", bank_memory_last_error());
+        return bank_fail("bulk allocation failed", bnk_last_error());
     rc = lease_live();
     if (rc == I_OK)
     {
@@ -182,10 +181,10 @@ int db_first(int table, int key, const char *prefix, int length,
 
 static int bulk_copy(int writing, unsigned offset, void *data, unsigned bytes)
 {
-    if (writing ? bank_memory_write(bulk_handle, offset, data, bytes) :
-        bank_memory_read(bulk_handle, offset, data, bytes))
+    if (writing ? bnk_write(bulk_handle, offset, data, bytes) :
+        bnk_read(bulk_handle, offset, data, bytes))
         return I_OK;
-    return bank_fail("bulk transfer failed", bank_memory_last_error());
+    return bank_fail("bulk transfer failed", bnk_last_error());
 }
 
 static int fetch_rows(int operation, struct db_scan *scan, char *rows, int capacity)

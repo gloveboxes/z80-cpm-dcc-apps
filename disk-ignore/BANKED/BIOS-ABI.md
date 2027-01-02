@@ -12,7 +12,7 @@ system image must be deployed together.
 | `FF10h` | Service | E=operation, HL=argument/result |
 
 READ/WRITE require lengths divisible by 16 and ranges ending no later than
-`FF00h`. Success returns A=0/carry clear. Higher-level `bread`/`bwrite`
+`FF00h`. Success returns A=0/carry clear. Higher-level `bnk_read`/`bnk_write`
 handle partial transfers through the checked `F806h`/`F809h` entries, which
 validate the live allocation extent on every call. Raw access to pinned resident regions is reserved
 for system code.
@@ -30,7 +30,7 @@ for system code.
 | 8 | Versioned LOAD/INVALIDATE/QUERY/CALL library request |
 | 9 | Last service status, independent of a function's HL result |
 
-Use the [shared SDK](../BANKSDK/README.md) to discover services rather than
+Use the [shared SDK](../../COMMON/BANKED-MEMORY.md) to discover services rather than
 reading private allocator tables. Byte transfers use BIOS helpers; aligned
 portions use the multi-burst path. DMA/search continuations are isolated
 between host and library, while current drive/user are shared.

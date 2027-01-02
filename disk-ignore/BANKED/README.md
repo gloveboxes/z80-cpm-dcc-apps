@@ -5,7 +5,7 @@ specific to the SBC; the ESP32 Altair port-7 implementation is not equivalent.
 The project copy lives in Z80ROMlessSBC/examples/BANKED; the requested app copy
 lives in esp32-altair-8800/Apps/disk-c-apps/BANKED.
 
-Shared bank-memory and BIOS support lives in [BANKSDK](../BANKSDK/README.md);
+Shared bank-memory and BIOS support lives in the [DXSVC SDK](../../COMMON/BANKED-MEMORY.md);
 this example contains only its application-specific code.
 
 Build with the local dcc toolchain:
@@ -30,9 +30,9 @@ The normal build starts stopwatch 0 through timer I/O port `0x17`, displays
 elapsed and remaining seconds, completed full-bank iterations, and cumulative
 successful bank read/write API calls and average data operations per second
 every 10 seconds, then stops after 43,200 seconds. The rate counts successful
-`bread`/`bwrite` calls since the stopwatch started, rounded down to whole
+`bnk_read`/`bnk_write` calls since the stopwatch started, rounded down to whole
 operations per second; setup calls are excluded. The access counters count
-`bread`/`bwrite` data calls, not allocator
+`bnk_read`/`bnk_write` data calls, not allocator
 metadata traffic. This works with CP/M 2.2 and needs no calendar clock. Press
 ESC to stop early. A failed timer read, memory transfer, allocation, or data
 comparison prints `FAIL` and exits.
@@ -41,24 +41,24 @@ Timer startup first recovers the port parser with IN followed by OUT zero,
 so a previous application's incomplete command cannot affect the countdown.
 
 ```c
-#include "BANKMEM.H"
+#include "DXSVC.H"
 
-bhandle record;
+bnk_handle_t record;
 unsigned char chunk[256];
 
-record = bmalloc(4096);
+record = bnk_alloc(4096);
 if (record) {
     /* Fill chunk in ordinary C, then copy it into the allocation. */
-    bwrite(record, 0, chunk, sizeof(chunk));
-    bread(record, 0, chunk, sizeof(chunk));
-    bfree(record);
+    bnk_write(record, 0, chunk, sizeof(chunk));
+    bnk_read(record, 0, chunk, sizeof(chunk));
+    bnk_free(record);
 }
 ```
 
-Check each function's result in real applications. `bmalloc(0)` returns zero;
-`bfree(0)` succeeds. `bread`, `bwrite`, `bfree` and `breset` return 1
-for success, 0 for failure. `bsize` reports the rounded allocation capacity,
-and `bavail` reports total free bytes (fragmentation can prevent a request
+Check each function's result in real applications. `bnk_alloc(0)` returns zero;
+`bnk_free(0)` succeeds. `bnk_read`, `bnk_write`, `bnk_free` and `bnk_reset` return 1
+for success, 0 for failure. `bnk_size` reports the rounded allocation capacity,
+and `bnk_available` reports total free bytes (fragmentation can prevent a request
 smaller than that total). Transfers may reach any byte within the rounded
 capacity and reject overflow. Allocation contents are not cleared. Freed
 handles become invalid and may later be reused, as with ordinary malloc.
@@ -77,7 +77,7 @@ IX/IY and interrupt state. No BDOS or base-bank C stack access runs there.
 Payload copies still use 16-byte register bursts through READ/WRITE. Partial
 transfers use a 16-byte bank-0 buffer. CP/M's DMA area is untouched.
 
-`breset` invalidates all pool allocations without changing the loaded library.
+`bnk_reset` invalidates all pool allocations without changing the loaded library.
 Before every CCP-launched `.COM`, CP/M reclaims the full shared pool and
 invalidates the previous app's library and token state. This also recovers
 allocations abandoned by an app that returns without warm boot. One application owns the shared pool.

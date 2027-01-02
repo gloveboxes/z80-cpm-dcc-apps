@@ -1,6 +1,6 @@
 #include <stdio.h>
 #include <string.h>
-#include "../PRIMEBK1/BIOSBANK.H"
+#include "DXSVC.H"
 #include "SPAPI.H"
 
 /* Preserve a bank-0 directory search across bank-1 library file activity. */
@@ -38,7 +38,7 @@ int main(void)
         puts("FAIL: bank-1 library load or onload.");
         return 1;
     }
-    before = bmavl();
+    before = bio_available();
     value = 5;
     first = veg(&value);
     second = marm(&value);
@@ -46,11 +46,11 @@ int main(void)
     unload_result = spclos();
     if (unload_result != 1 || first != 12 || second != 23 ||
         value != 23 || first_match > 3 || next_match > 3 ||
-        bmavl() != before)
+        bio_available() != before)
     {
         printf("first=%u second=%u value=%u search=%u/%u free=%u/%u unload=%u\n",
                first, second, value, first_match, next_match,
-               bmavl(), before, unload_result);
+               bio_available(), before, unload_result);
         puts("FAIL: bank-1 C calls or cleanup.");
         return 1;
     }

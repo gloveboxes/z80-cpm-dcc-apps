@@ -1,8 +1,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "BANKMEM.H"
-#include "BIOSBANK.H"
+#include "DXSVC.H"
 
 #define TEST_BYTES 4096U
 #define LOCAL_BYTES 2048U
@@ -60,7 +59,7 @@ static void print_cell(unsigned long milliseconds)
            rate_tenths / 10UL, rate_tenths % 10UL);
 }
 
-static int benchmark(bank_memory_handle_t data, unsigned int chunk_bytes, timings *result)
+static int benchmark(bnk_handle_t data, unsigned int chunk_bytes, timings *result)
 {
     unsigned int offset, i, pass;
     unsigned long write_ms, read_ms;
@@ -71,7 +70,7 @@ static int benchmark(bank_memory_handle_t data, unsigned int chunk_bytes, timing
     start_watch();
     for (pass = 0; pass < TIMED_PASSES; ++pass)
         for (offset = 0; offset < TEST_BYTES; offset += chunk_bytes)
-            if (!bank_memory_write(data, offset, buffer + offset, chunk_bytes))
+            if (!bnk_write(data, offset, buffer + offset, chunk_bytes))
             {
                 puts("FAIL: banked write rejected.");
                 return 0;
@@ -90,7 +89,7 @@ static int benchmark(bank_memory_handle_t data, unsigned int chunk_bytes, timing
     start_watch();
     for (pass = 0; pass < TIMED_PASSES; ++pass)
         for (offset = 0; offset < TEST_BYTES; offset += chunk_bytes)
-            if (!bank_memory_read(data, offset, buffer + offset, chunk_bytes))
+            if (!bnk_read(data, offset, buffer + offset, chunk_bytes))
             {
                 puts("FAIL: banked read rejected.");
                 return 0;
@@ -194,19 +193,19 @@ static void print_comparison(unsigned int chunk_bytes,
 
 int main(void)
 {
-    bank_memory_handle_t data;
+    bnk_handle_t data;
     unsigned int free_before;
     int success;
     timings local, banked;
 
     puts("MEMPERF: Z80 base RAM versus banked SRAM, repeated 4 KiB workload.");
-    puts("BANKMEM API: one 4 KiB call, then 16 x 256-byte calls.");
+    puts("bnk_* calls: one 4 KiB call, then 16 x 256-byte calls.");
     puts("4 KiB base buffer; preparation, poisoning and verification excluded.");
     puts("Base RAM uses two 2 KiB buffer regions; neither code nor CP/M is overwritten.");
     puts("Timing: port 0x17, stopwatch 0, whole milliseconds; no output while timing.");
     puts("32 repeats move 128 KiB per direction to reduce 1 ms rounding noise.");
-    free_before = bank_memory_available();
-    data = bank_memory_allocate(TEST_BYTES);
+    free_before = bnk_available();
+    data = bnk_alloc(TEST_BYTES);
     if (!data)
     {
         printf("FAIL: need a contiguous 4096-byte allocation; %u bytes free.\n",
@@ -226,13 +225,13 @@ int main(void)
         success = benchmark_local(256U, &local);
     if (success)
         print_comparison(256U, &local, &banked);
-    if (!bank_memory_free(data) || bank_memory_available() != free_before)
+    if (!bnk_free(data) || bnk_available() != free_before)
     {
         puts("FAIL: allocation cleanup or heap free-size check.");
         return 1;
     }
     if (!success)
         return 1;
-    printf("PASS: MEMPERF complete; %u bytes free.\n", bank_memory_available());
+    printf("PASS: MEMPERF complete; %u bytes free.\n", bnk_available());
     return 0;
 }

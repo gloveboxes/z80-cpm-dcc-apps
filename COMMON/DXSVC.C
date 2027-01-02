@@ -1,7 +1,8 @@
-/* Stateless CP/M shared-service transport.
+/* CP/M platform SDK: shared services, sound, LED display and banked memory.
  * DCC emits application-strip blocks for C functions and objects. The
  * hand-written #asm routines below carry explicit @dcc.lto blocks so
- * dccrtlstrip --strip-apps can remove them independently.
+ * dccrtlstrip --strip-apps can remove them independently. String literals get
+ * no block: name them as static arrays so unused ones are removed too.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -1385,3 +1386,886 @@ int svc_reboot(void)
     unsigned char confirmation = 0xa5;
     return svc_operation_send(SERVICE_GROUP_UTILITY, 2, &confirmation, 1, NULL, 0);
 }
+
+/* Banked memory (ABI 1.0). Bank code runs only under dcc: it needs the banked
+ * BIOS, so native builds omit it. DXSVC_BANK_TEST adds the C code to a native
+ * test that supplies its own bio_* primitives.
+ */
+#if defined(_DCC_) || defined(DXSVC_BANK_TEST) || defined(__INTELLISENSE__)
+/* Typed bank-1 library transport. */
+static unsigned char lib_table[96];
+/* The BIOS request is little-endian, like the Z80 and dcc's 16-bit words. */
+static union {
+    unsigned char bytes[BIO_LIBRARY_REQUEST_BYTES];
+    unsigned short words[BIO_LIBRARY_REQUEST_BYTES / 2];
+} lib_request;
+#define LIB_REQUEST_WORD(offset) lib_request.words[(offset) / 2]
+static unsigned int lib_service_address;
+static unsigned int lib_image_origin;
+static unsigned int lib_export_limit;
+static unsigned char lib_count;
+static unsigned char lib_closing;
+static unsigned int lib_image_bytes;
+static unsigned int lib_error;
+static unsigned int lib_serial;
+static unsigned int lib_generation;
+static unsigned int lib_pool_epoch;
+static unsigned int lib_pool_resets;
+static unsigned int lib_workspace;
+
+static union {
+    char signature[LIB_SIGNATURE_MAX + 1];
+    unsigned char frame[LIB_FRAME_MAX + 16];
+    struct {
+        unsigned short bytes;
+        unsigned char data[LIB_FRAME_MAX + 14];
+    } call;
+} lib_scratch;
+
+/* Named arrays get their own strip blocks; anonymous string literals would stay
+ * linked into every application.
+ */
+static const char lib_extension[] = "LIB";
+static const char lib_hook_signature[] = "u16()";
+static const char lib_load_hook[] = "ONLOAD";
+static const char lib_unload_hook[] = "ONUNLOAD";
+
+static unsigned int lib_fail(unsigned int error)
+{
+    lib_error = error;
+    return 0;
+}
+
+static unsigned int lib_word_at(const unsigned char *p)
+{
+    return p[0] | ((unsigned int)p[1] << 8);
+}
+
+static void lib_begin_request(unsigned int action)
+{
+    memset(&lib_request, 0, sizeof(lib_request));
+    LIB_REQUEST_WORD(0) = sizeof(lib_request);
+    LIB_REQUEST_WORD(2) = 1;
+    LIB_REQUEST_WORD(4) = action;
+}
+
+/* Map a rejected library request to its LIB_* reason. */
+static unsigned int lib_accepted(unsigned int result)
+{
+    static const unsigned char reasons[] = {
+        LIB_ABI, LIB_ABI, LIB_ARGUMENT, LIB_ARGUMENT, LIB_MEMORY, LIB_ABI,
+        LIB_DISPATCH, LIB_FORMAT, LIB_IO, LIB_STALE, LIB_EXHAUSTED
+    };
+    if (result)
+        return 1;
+    result = bio_last_error();
+    lib_error = result < sizeof(reasons) ? reasons[result] : LIB_ABI;
+    return 0;
+}
+
+static unsigned int lib_service(void)
+{
+    return lib_accepted(bio_control_library(lib_service_address, lib_request.bytes));
+}
+
+static unsigned int lib_query(void)
+{
+    lib_begin_request(BIO_LIBRARY_QUERY);
+    return lib_service();
+}
+
+/* RESET may have reassigned the workspace address to another owner. */
+static unsigned int lib_current_pool(void)
+{
+    if (!lib_query())
+        return 0;
+    if (LIB_REQUEST_WORD(30) != lib_pool_epoch)
+    {
+        lib_workspace = 0;
+        return lib_fail(LIB_STALE);
+    }
+    return 1;
+}
+
+static unsigned int lib_live(void)
+{
+    if (!lib_current_pool())
+        return 0;
+    if (!LIB_REQUEST_WORD(16) || LIB_REQUEST_WORD(8) != lib_generation)
+        return lib_fail(LIB_STALE);
+    return 1;
+}
+
+static unsigned int lib_release_workspace(void)
+{
+    if (!lib_workspace)
+        return 1;
+    if (!lib_current_pool())
+        return 0;
+    if (!bio_free(lib_workspace))
+        return lib_fail(LIB_CLEANUP);
+    lib_workspace = 0;
+    return 1;
+}
+
+static unsigned char lib_upper(unsigned char c)
+{
+    return c >= 'a' && c <= 'z' ? c - ('a' - 'A') : c;
+}
+
+void lib_set_error(unsigned int error)
+{
+    lib_error = error;
+}
+
+unsigned int lib_last_error(void)
+{
+    return lib_error;
+}
+
+/* Callers may hold pool leases only while the library session is current. */
+unsigned int lib_check(void)
+{
+    lib_error = LIB_OK;
+    if (!lib_count || !lib_workspace)
+        return lib_fail(LIB_ARGUMENT);
+    return lib_live();
+}
+
+unsigned int lib_export_count(void)
+{
+    return lib_count;
+}
+
+static int lib_find(const char *name)
+{
+    unsigned char key[8];
+    unsigned int i, length;
+    if (!name)
+        return -1;
+    length = strlen(name);
+    if (!length || length > 8)
+        return -1;
+    memset(key, 0, sizeof(key));
+    for (i = 0; i < length; ++i)
+        key[i] = lib_upper(name[i]);
+    for (i = 0; i < lib_count; ++i)
+        if (!memcmp(key, lib_table + i * 12, 8))
+            return (int)i;
+    return -1;
+}
+
+unsigned int lib_export_name(unsigned int index, char *name)
+{
+    lib_error = LIB_OK;
+    if (!lib_count || !name || index >= lib_count)
+        return lib_fail(LIB_ARGUMENT);
+    memcpy(name, lib_table + index * 12, 8);
+    name[8] = 0;
+    return 1;
+}
+
+static unsigned int lib_read_signature(unsigned int index, char *signature,
+                                       unsigned int capacity)
+{
+    unsigned char block[16];
+    unsigned int offset, i;
+    offset = lib_word_at(lib_table + index * 12 + 10);
+    for (;;)
+    {
+        /* Transfers are rounded to BIOS bursts; inspect only image bytes. */
+        if (offset < lib_image_bytes &&
+            !bio_read(lib_image_origin + offset, block, sizeof(block)))
+            return lib_fail(LIB_IO);
+        for (i = 0; i < sizeof(block); ++i)
+        {
+            if (offset++ >= lib_image_bytes || !capacity--)
+                return lib_fail(LIB_BOUNDS);
+            if (!(*signature++ = (char)block[i]))
+                return 1;
+        }
+    }
+}
+
+unsigned int lib_export_signature(unsigned int index, char *signature, unsigned int capacity)
+{
+    lib_error = LIB_OK;
+    if (!lib_count || !signature || index >= lib_count ||
+        !capacity || capacity > LIB_SIGNATURE_MAX + 1)
+        return lib_fail(LIB_ARGUMENT);
+    return lib_read_signature(index, signature, capacity);
+}
+
+/* Success leaves lib_error unchanged, preserving the caller's reason. */
+static unsigned int lib_invalidate(void)
+{
+    unsigned int result;
+    lib_count = 0;
+    lib_begin_request(BIO_LIBRARY_INVALIDATE);
+    result = lib_service();
+    if (!lib_release_workspace() || !result)
+        return lib_fail(LIB_CLEANUP);
+    return 1;
+}
+
+static unsigned int lib_prepare(const char *signature, void *frame,
+                                unsigned int bytes)
+{
+    lib_error = LIB_OK;
+    if (!lib_count || !signature || !frame)
+        return lib_fail(LIB_ARGUMENT);
+    /* RESET may have reassigned the frame's address to another owner. The
+     * SDK counts its resets in bank 0, so this check stays in bank 0; the
+     * resident dispatcher validates generation and epoch. */
+    if (bio_pool_resets != lib_pool_resets)
+        lib_workspace = 0;
+    if (!lib_workspace)
+        return lib_fail(LIB_STALE);
+    if (!bytes || bytes > LIB_FRAME_MAX)
+        return lib_fail(LIB_BOUNDS);
+    if (lib_serial >= 65534U && (!lib_closing || lib_serial == 65535U))
+        return lib_fail(LIB_EXHAUSTED);
+    return 1;
+}
+
+static unsigned int lib_resolve(const char *name, const char *signature)
+{
+    int index = lib_find(name);
+    if (index < 0)
+        lib_error = LIB_ARGUMENT;
+    else if (!lib_read_signature((unsigned int)index, lib_scratch.signature, sizeof(lib_scratch.signature)))
+        return 0;
+    else if (strcmp(lib_scratch.signature, signature))
+        lib_error = LIB_SIGNATURE;
+    else
+        return (unsigned int)index + 1;
+    return 0;
+}
+
+static unsigned int lib_invoke(unsigned int index, void *frame, unsigned int bytes)
+{
+    unsigned int size = (bytes + 17U) & 0xFFF0U;
+    ++lib_serial;
+    lib_begin_request(BIO_LIBRARY_INVOKE);
+    LIB_REQUEST_WORD(8) = lib_generation;
+    LIB_REQUEST_WORD(10) = index - 1;
+    LIB_REQUEST_WORD(12) = lib_workspace;
+    LIB_REQUEST_WORD(14) = lib_serial;
+    LIB_REQUEST_WORD(30) = lib_pool_epoch;
+    memset(&lib_scratch, 0, size);
+    lib_scratch.call.bytes = bytes;
+    memcpy(lib_scratch.call.data, frame, bytes);
+    if (!bio_write(lib_workspace, lib_scratch.frame, size))
+        return lib_fail(LIB_IO);
+    /* CALL results return in the frame; its status returns from the gateway. */
+    if (!lib_accepted(bio_invoke_library(lib_service_address, lib_request.bytes)))
+        return 0;
+    if (!bio_read(lib_workspace, lib_scratch.frame, size))
+        return lib_fail(LIB_IO);
+    memcpy(frame, lib_scratch.call.data, bytes);
+    return 1;
+}
+
+unsigned int lib_call_bound(lib_binding_t *binding, const char *name,
+                            const char *signature, void *frame,
+                            unsigned int bytes)
+{
+    if (!binding || !name)
+        return lib_fail(LIB_ARGUMENT);
+    if (!lib_prepare(signature, frame, bytes))
+        return 0;
+    if (!binding->index || binding->generation != lib_generation)
+    {
+        binding->index = lib_resolve(name, signature);
+        binding->generation = lib_generation;
+        if (!binding->index)
+            return 0;
+    }
+    if (binding->index > lib_count)
+        return lib_fail(LIB_ARGUMENT);
+    return lib_invoke(binding->index, frame, bytes);
+}
+
+unsigned int lib_call(const char *name, const char *signature, void *frame,
+                      unsigned int bytes)
+{
+    lib_binding_t binding;
+    binding.index = 0;
+    return lib_call_bound(&binding, name, signature, frame, bytes);
+}
+
+static unsigned int lib_lifecycle(const char *name)
+{
+    unsigned short result = 0;
+    if (lib_find(name) < 0)
+        return 1;
+    if (!lib_call(name, lib_hook_signature, &result, sizeof(result)))
+        return 0;
+    if (result != 1)
+        return lib_fail(LIB_LIFECYCLE);
+    return 1;
+}
+
+/* Build the LOAD FCB in the idle transfer scratch. */
+static unsigned int lib_make_fcb(const char *filename)
+{
+    static const char *p;
+    const char *suffix;
+    unsigned char *name;
+    unsigned char c;
+    if (!filename)
+        return 0;
+    p = filename;
+    memset(lib_scratch.frame, 0, 48);
+    memset(lib_scratch.frame + 1, ' ', 8);
+    memcpy(lib_scratch.frame + 9, lib_extension, 3);
+    if (p[0] && p[1] == ':')
+    {
+        c = (unsigned char)(lib_upper(p[0]) - 'A');
+        if (c > 3)
+            return 0;
+        lib_scratch.frame[0] = c + 1;
+        p += 2;
+    }
+    name = lib_scratch.frame + 1;
+    while ((c = lib_upper(*p)) != 0 && c != '.')
+    {
+        if (name == lib_scratch.frame + 9 || !((unsigned char)(c - 'A') < 26 ||
+            (unsigned char)(c - '0') < 10 || c == '_'))
+            return 0;
+        *name++ = c;
+        ++p;
+    }
+    if (name == lib_scratch.frame + 1)
+        return 0;
+    if (c == '.')
+    {
+        for (suffix = lib_extension; *suffix; ++suffix)
+            if (lib_upper(*++p) != (unsigned char)*suffix)
+                return 0;
+        if (p[1])
+            return 0;
+    }
+    return 1;
+}
+
+unsigned int lib_open(const char *filename)
+{
+    lib_error = LIB_OK;
+    if (lib_count || lib_workspace || !lib_make_fcb(filename))
+        return lib_fail(LIB_ARGUMENT);
+    /* The export table is unused until LOAD, so it holds the BIOS record. */
+#define capabilities (*(bio_info_t *)lib_table)
+    if (!bio_query(&capabilities))
+        return lib_fail(LIB_ABI);
+    lib_service_address = capabilities.library_request;
+    lib_image_origin = capabilities.image_origin;
+    lib_export_limit = capabilities.export_count;
+#undef capabilities
+    if (!lib_query())
+        return 0;
+    lib_pool_epoch = LIB_REQUEST_WORD(30);
+    lib_pool_resets = bio_pool_resets;
+    lib_workspace = bio_alloc(LIB_FRAME_MAX + 16);
+    if (!lib_workspace)
+        return lib_fail(LIB_MEMORY);
+    if (!bio_write(lib_workspace, lib_scratch.frame, 48))
+        return lib_fail(lib_release_workspace() ? LIB_IO : LIB_CLEANUP);
+    lib_begin_request(BIO_LIBRARY_LOAD);
+    LIB_REQUEST_WORD(12) = lib_workspace;
+    if (!lib_service())
+        goto failed;
+    lib_generation = LIB_REQUEST_WORD(8);
+    lib_image_bytes = LIB_REQUEST_WORD(22);
+    if (!LIB_REQUEST_WORD(16) || !LIB_REQUEST_WORD(18) ||
+        LIB_REQUEST_WORD(18) > lib_export_limit ||
+        LIB_REQUEST_WORD(20) != 12 ||
+        !lib_image_bytes)
+        lib_error = LIB_FORMAT;
+    else if (!bio_read(LIB_REQUEST_WORD(24), lib_table, sizeof(lib_table)))
+        lib_error = LIB_IO;
+    else
+    {
+        lib_count = (unsigned char)LIB_REQUEST_WORD(18);
+        if (lib_lifecycle(lib_load_hook))
+            return 1;
+    }
+failed:
+    lib_invalidate();
+    return 0;
+}
+
+unsigned int lib_close(void)
+{
+    unsigned int result;
+    lib_error = LIB_OK;
+    if (!lib_count && !lib_workspace)
+        return lib_fail(LIB_ARGUMENT);
+    if (!lib_count)
+        return lib_invalidate();
+    if (!lib_live())
+    {
+        if (lib_error != LIB_STALE)
+            return 0;
+        if (LIB_REQUEST_WORD(8) == lib_generation)
+            lib_invalidate();
+        else
+        {
+            lib_count = 0;
+            if (!lib_release_workspace())
+                lib_error = LIB_CLEANUP;
+        }
+        return 0;
+    }
+    lib_closing = 1;
+    result = lib_lifecycle(lib_unload_hook);
+    lib_closing = 0;
+    return lib_invalidate() && result;
+}
+#endif
+
+#if defined(_DCC_) || defined(__INTELLISENSE__)
+/* Checked shared pool: C800h..DDFFh (5,632 bytes) in 256-byte extents below the
+ * resident BDOS, loader and allocator. Every bank call shares io_bank_status;
+ * assembly needs external symbols for it and for the reset count.
+ */
+unsigned int io_bank_status;
+unsigned int bio_pool_resets;
+
+unsigned int bnk_last_error(void)
+{
+    return io_bank_status;
+}
+
+int bnk_reset(void)
+{
+    return bio_reset();
+}
+
+bnk_handle_t bnk_alloc(unsigned int bytes)
+{
+    unsigned int handle;
+    if (!bytes || bytes > BIO_HEAP_BYTES)
+    {
+        io_bank_status = BIO_ARGUMENT;
+        return 0;
+    }
+    handle = bio_alloc(bytes);
+    return handle;
+}
+
+unsigned int bnk_size(bnk_handle_t handle)
+{
+    unsigned int bytes;
+    if (!handle || (handle & (BIO_EXTENT_BYTES - 1U)))
+    {
+        io_bank_status = BIO_HANDLE;
+        return 0;
+    }
+    bytes = bio_size(handle);
+    return bytes;
+}
+
+unsigned int bnk_available(void)
+{
+    return bio_available();
+}
+
+int bnk_free(bnk_handle_t handle)
+{
+    if (!handle)
+    {
+        io_bank_status = BIO_OK;
+        return 1;
+    }
+    return bio_free(handle);
+}
+
+/* The BIOS checked entries look up the live extent on every call, so no
+ * cached bounds can survive free/reset. A valid handle is 256-byte aligned:
+ * its page selects the extent and handle+offset is the bank-1 address.
+ * Stack on entry to _io_transfer_checked: ret, handle, offset, buffer, bytes;
+ * A=direction.
+ */
+#if defined(_DCC_) && !defined(__INTELLISENSE__) && !defined(__clang__)
+#asm
+;@dcc.lto begin _bnk_read
+	public _bnk_read
+_bnk_read:
+	xor a
+	jp _io_transfer_checked
+;@dcc.lto end _bnk_read
+;@dcc.lto begin _bnk_write
+	public _bnk_write
+_bnk_write:
+	ld a,1
+	jp _io_transfer_checked
+;@dcc.lto end _bnk_write
+;@dcc.lto begin _io_transfer_checked
+	public _io_transfer_checked
+_io_transfer_checked:
+	push af
+	ld hl,4
+	add hl,sp
+	ld a,(hl)
+	or a
+	jr nz,CHECKED_HANDLE
+	inc hl
+	ld b,(hl)
+	inc hl
+	ld e,(hl)
+	inc hl
+	ld a,(hl)
+	add a,b
+	jr c,CHECKED_ARGUMENT
+	ld d,a
+	ld a,b
+	ex af,af'
+	inc hl
+	ld c,(hl)
+	inc hl
+	ld b,(hl)
+	inc hl
+	ld a,(hl)
+	inc hl
+	ld h,(hl)
+	ld l,a
+	push hl
+	ld h,b
+	ld l,c
+	pop bc
+	pop af
+	or a
+	jr nz,CHECKED_WRITE
+	ex af,af'
+	call 0f806h
+	jr CHECKED_RESULT
+CHECKED_WRITE:
+	ex af,af'
+	call 0f809h
+CHECKED_RESULT:
+	ld l,a
+	ld h,0
+	ld (_io_bank_status),hl
+	ld l,h
+	ret c
+	inc l
+	ret
+CHECKED_HANDLE:
+	ld hl,3
+	jr CHECKED_STATUS
+CHECKED_ARGUMENT:
+	ld hl,2
+CHECKED_STATUS:
+	ld (_io_bank_status),hl
+	ld hl,0
+	pop af
+	ret
+;@dcc.lto end _io_transfer_checked
+#endasm
+#endif
+
+/* dcc stack ABI to the public BIOS register ABI. IX/IY survive; HL follows each
+ * BIOS operation. No port or private workspace addresses belong here.
+ */
+#if defined(_DCC_) && !defined(__INTELLISENSE__) && !defined(__clang__)
+#asm
+;@dcc.lto begin _bio_size
+	public _bio_size
+_bio_size:
+	ld hl,2
+	add hl,sp
+	ld e,(hl)
+	inc hl
+	ld d,(hl)
+	ex de,hl
+	ld e,2
+	call 0ff10h
+	jp _io_capture_status
+;@dcc.lto end _bio_size
+;@dcc.lto begin _dx_freebytes
+	public _dx_freebytes
+_dx_freebytes:
+	ld e,3
+	call 0ff10h
+	jp _io_capture_status
+;@dcc.lto end _dx_freebytes
+;@dcc.lto begin _dx_wipepool
+	public _dx_wipepool
+_dx_wipepool:
+	ld e,4
+	call 0ff10h
+	ld a,h
+	or l
+	jp z,_io_capture_status
+	push hl
+	ld hl,(_bio_pool_resets)
+	inc hl
+	ld (_bio_pool_resets),hl
+	pop hl
+	jp _io_capture_status
+;@dcc.lto end _dx_wipepool
+
+; E=5: ordinary DCC C function entry at code+IX. IY is copied to the
+; selected bank-1 stack as the function's one pointer argument.
+;@dcc.lto begin _bio_call
+	public _bio_call
+_bio_call:
+	push ix
+	push iy
+	ld ix,0
+	add ix,sp
+	ld e,(ix+6)
+	ld d,(ix+7)
+	ld c,(ix+8)
+	ld b,(ix+9)
+	ld l,(ix+10)
+	ld h,(ix+11)
+	push hl
+	ld l,(ix+12)
+	ld h,(ix+13)
+	push hl
+	pop iy
+	pop ix
+	ex de,hl
+	ld e,5
+	call 0ff10h
+	call _io_capture_status
+	pop iy
+	pop ix
+	ret
+;@dcc.lto end _bio_call
+
+;@dcc.lto begin _bio_free
+	public _bio_free
+_bio_free:
+	ld hl,2
+	add hl,sp
+	ld e,(hl)
+	inc hl
+	ld d,(hl)
+	ex de,hl
+	ld e,1
+	call 0ff10h
+	jp _io_capture_status
+;@dcc.lto end _bio_free
+;@dcc.lto begin _bio_alloc
+	public _bio_alloc
+_bio_alloc:
+	ld hl,2
+	add hl,sp
+	ld e,(hl)
+	inc hl
+	ld d,(hl)
+	ex de,hl
+	ld e,0
+	call 0ff10h
+	jp _io_capture_status
+;@dcc.lto end _bio_alloc
+;@dcc.lto begin _bio_version
+	public _bio_version
+_bio_version:
+	call 0ff06h
+	ret
+;@dcc.lto end _bio_version
+;@dcc.lto begin _bio_read
+	public _bio_read
+_bio_read:
+	push ix
+	ld ix,0
+	add ix,sp
+	ld e,(ix+4)
+	ld d,(ix+5)
+	ld l,(ix+6)
+	ld h,(ix+7)
+	ld c,(ix+8)
+	ld b,(ix+9)
+	call 0ff00h
+	ld (_io_bank_status),a
+	ld hl,0
+	jr c,READ_BANK_END
+	inc l
+READ_BANK_END:
+	pop ix
+	ret
+;@dcc.lto end _bio_read
+;@dcc.lto begin _bio_write
+	public _bio_write
+_bio_write:
+	push ix
+	ld ix,0
+	add ix,sp
+	ld e,(ix+4)
+	ld d,(ix+5)
+	ld l,(ix+6)
+	ld h,(ix+7)
+	ld c,(ix+8)
+	ld b,(ix+9)
+	call 0ff03h
+	ld (_io_bank_status),a
+	ld hl,0
+	jr c,WRITE_BANK_END
+	inc l
+WRITE_BANK_END:
+	pop ix
+	ret
+;@dcc.lto end _bio_write
+;@dcc.lto begin _io_capture_status
+	public _io_capture_status
+_io_capture_status:
+	ld a,h
+	or l
+	jr z,CAPTURE_ERROR
+	push hl
+	ld hl,0
+	jr CAPTURE_STORE
+CAPTURE_ERROR:
+	push hl
+	ld e,9
+	call 0ff10h
+CAPTURE_STORE:
+	ld (_io_bank_status),hl
+	pop hl
+	ret
+;@dcc.lto end _io_capture_status
+;@dcc.lto begin _bio_last_error
+	public _bio_last_error
+_bio_last_error:
+	ld hl,(_io_bank_status)
+	ret
+;@dcc.lto end _bio_last_error
+;@dcc.lto begin _bio_query
+	public _bio_query
+_bio_query:
+	push ix
+	ld ix,0
+	add ix,sp
+	ld e,7
+	call 0ff10h
+	ld a,h
+	or l
+	jr z,QUERY_ERROR
+	ex de,hl
+	ld l,(ix+4)
+	ld h,(ix+5)
+	ld bc,48
+	call 0ff00h
+	ld (_io_bank_status),a
+	ld hl,0
+	jr c,QUERY_END
+	inc l
+QUERY_END:
+	pop ix
+	ret
+QUERY_ERROR:
+	call _io_capture_status
+	jr QUERY_END
+;@dcc.lto end _bio_query
+;@dcc.lto begin _dx_controllib
+	public _dx_controllib
+_dx_controllib:
+	ld a,1
+	jp _io_submit_request
+;@dcc.lto end _dx_controllib
+;@dcc.lto begin _bio_invoke_library
+	public _bio_invoke_library
+_bio_invoke_library:
+	xor a
+	jp _io_submit_request
+;@dcc.lto end _bio_invoke_library
+; Stack on entry: ret, request address, request. A is nonzero to read the
+; record back after the service returns its status in HL.
+;@dcc.lto begin _io_submit_request
+	public _io_submit_request
+_io_submit_request:
+	push ix
+	push iy
+	push af
+	ld ix,0
+	add ix,sp
+	ld e,(ix+8)
+	ld d,(ix+9)
+	ld l,(ix+10)
+	ld h,(ix+11)
+	ld bc,32
+	call 0ff03h
+	jr c,SUBMIT_IO
+	ld l,(ix+8)
+	ld h,(ix+9)
+	ld e,8
+	call 0ff10h
+	ld a,(ix+1)
+	or a
+	jr z,SUBMIT_STATUS
+	push hl
+	ld e,(ix+8)
+	ld d,(ix+9)
+	ld l,(ix+10)
+	ld h,(ix+11)
+	ld bc,32
+	call 0ff00h
+	pop hl
+	jr c,SUBMIT_IO
+SUBMIT_STATUS:
+	ld (_io_bank_status),hl
+	ld a,h
+	or l
+	ld hl,0
+	jr nz,SUBMIT_END
+	inc l
+	jr SUBMIT_END
+SUBMIT_IO:
+	ld hl,8
+	ld (_io_bank_status),hl
+	ld hl,0
+SUBMIT_END:
+	pop af
+	pop iy
+	pop ix
+	ret
+;@dcc.lto end _io_submit_request
+;@dcc.lto begin _dx_inbytes
+	public _dx_inbytes
+_dx_inbytes:
+	push ix
+	ld ix,0
+	add ix,sp
+	ld e,(ix+4)
+	ld d,(ix+5)
+	ld l,(ix+6)
+	ld h,(ix+7)
+	ld c,(ix+8)
+	ld b,(ix+9)
+	call 0f800h
+	ld (_io_bank_status),a
+	ld hl,0
+	jr c,READ_BYTES_END
+	inc l
+READ_BYTES_END:
+	pop ix
+	ret
+;@dcc.lto end _dx_inbytes
+;@dcc.lto begin _dx_outbytes
+	public _dx_outbytes
+_dx_outbytes:
+	push ix
+	ld ix,0
+	add ix,sp
+	ld e,(ix+4)
+	ld d,(ix+5)
+	ld l,(ix+6)
+	ld h,(ix+7)
+	ld c,(ix+8)
+	ld b,(ix+9)
+	call 0f803h
+	ld (_io_bank_status),a
+	ld hl,0
+	jr c,WRITE_BYTES_END
+	inc l
+WRITE_BYTES_END:
+	pop ix
+	ret
+;@dcc.lto end _dx_outbytes
+#endasm
+#endif
+#endif

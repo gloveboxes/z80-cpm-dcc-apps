@@ -1,4 +1,4 @@
-dcc-input=HOST.C, SPAPI.C, ../PRIMEBK1/BIOSBANK.C
+dcc-input=HOST.C, SPAPI.C, ../../COMMON/DXSVC.C
 dcc-output=SPRDHOST
 dcc-floatio=false
 dcc-flongio=false
@@ -6,7 +6,7 @@ dcc-peep=true
 dcc-build-dir=build
 dcc-stack-bytes=512
 dcc-runtime=${DCC_DIR}/DCCRTL.MAC
-dcc-include-directory=${DCC_DIR}
+dcc-include-directory=${DCC_DIR}, ../../COMMON
 dcc-tool=${DCC_DIR}/dcc
 dccpeep-tool=${DCC_DIR}/dccpeep
 dccrtlstrip-tool=${DCC_DIR}/dccrtlstrip

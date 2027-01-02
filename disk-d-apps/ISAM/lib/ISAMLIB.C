@@ -1,7 +1,7 @@
 #include "../isamdb.c"
 #undef close
 #include "../isam.h"
-#include "../../../disk-b-apps/BANKSDK/BIOSBANK.H"
+#include "DXSVC.H"
 
 #pragma dcc bank_buffer iscall 4 inout 5 128
 #pragma dcc bank_buffer ispost 4 in 5 128
@@ -424,8 +424,8 @@ int iscall(unsigned int operation, int table, int argument,
             return I_ESIZE;
         address = (unsigned int)argument;
         frame = (unsigned int)data & 0xff00U;
-        if (address < BMBIOS_HEAP_START || (address & 255) ||
-            address > BMBIOS_HEAP_START + BMBIOS_HEAP_BYTES - DB_BULK_BYTES ||
+        if (address < BIO_HEAP_START || (address & 255) ||
+            address > BIO_HEAP_START + BIO_HEAP_BYTES - DB_BULK_BYTES ||
             (address < frame + 512U && address + DB_BULK_BYTES > frame))
             return I_ESIZE;
         bulk_address = address;

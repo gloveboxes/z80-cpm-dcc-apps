@@ -1,0 +1,6 @@
+dcc-input=LEDTEST.C, ../../COMMON/DXSVC.C
+dcc-output=LEDTEST
+dcc-peep=true
+dcc-build-dir=build
+dcc-runtime=${DCC_DIR}/DCCRTL.MAC
+dcc-include-directory=${DCC_DIR}, ../../COMMON

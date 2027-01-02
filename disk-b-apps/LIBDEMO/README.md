@@ -18,29 +18,29 @@ Include `API.H`, load the library, then call its functions normally:
 #include <stdio.h>
 
 #include "API.H"
-#include "BANKLIB.H"
+#include "DXSVC.H"
 
 int main(void)
 {
     unsigned char text[] = "Bank 1";
     unsigned int result, ok, closed;
-    if (!bank_library_open("DATA.LIB"))
+    if (!lib_open("DATA.LIB"))
     {
-        printf("Load failed: %u\n", bank_library_last_error());
+        printf("Load failed: %u\n", lib_last_error());
         return 1;
     }
     result = add16(120, 23);
-    ok = result == 143 && bank_library_last_error() == BL_OK;
+    ok = result == 143 && lib_last_error() == LIB_OK;
     if (ok)
         ok = upper(text, sizeof(text) - 1) == sizeof(text) - 1 &&
-             bank_library_last_error() == BL_OK;
+             lib_last_error() == LIB_OK;
     if (ok)
         printf("%u: %s\n", result, text);  /* 143: BANK 1 */
     else
-        printf("Call failed: %u\n", bank_library_last_error());
-    closed = bank_library_close();
+        printf("Call failed: %u\n", lib_last_error());
+    closed = lib_close();
     if (!closed)
-        printf("Unload failed: %u\n", bank_library_last_error());
+        printf("Unload failed: %u\n", lib_last_error());
     return ok && closed ? 0 : 1;
 }
 ```
@@ -49,7 +49,7 @@ The generated wrappers handle name lookup, signature validation, argument
 packing and buffer copying. No caller address is passed into bank 1.
 The host still owns library lifetime and checks two kinds of result:
 
-- `bank_library_last_error()` describes transport/ABI failures. `BL_OK` means the call ran,
+- `lib_last_error()` describes transport/ABI failures. `LIB_OK` means the call ran,
   **not** that the requested operation succeeded.
 - The ordinary C return value describes the operation. For example, zero
   from `blknew` means allocation failed or a block is already open.
@@ -57,7 +57,7 @@ The host still owns library lifetime and checks two kinds of result:
 
 See [DATATEST.C](host/DATATEST.C) for the full runnable checks and
 [HOSTCHK.C](host/HOSTCHK.C) for test-only setup and host-state checks.
-Real clients can use `bank_library_open`/`bank_library_close` directly, as above.
+Real clients can use `lib_open`/`lib_close` directly, as above.
 
 ## Small API
 
@@ -78,7 +78,7 @@ file, open/read/close failure, or invalid/zero count; it is deliberately a
 small example, not a general file-service API. Output contents are only valid
 for the returned byte count. The generated `out` wrapper copies the requested
 buffer length, so do not depend on unused bytes remaining unchanged.
-An operation returning zero with `BL_OK` is not a transport rejection.
+An operation returning zero with `LIB_OK` is not a transport rejection.
 
 Two automatic lifecycle hooks complete the eight exports:
 `onload(void)` reports bank-1 memory and returns 1;
@@ -138,7 +138,7 @@ compile-time size/offset/integer-width checks. The host writes ordinary C:
 struct BlockSpec spec = {37, {'B', 'A', 'N', 'K', 'D', 'A', 'T', 'A'}};
 struct BlockInfo info;
 unsigned int handle = blknew(&spec, &info);
-/* Check handle and bank_library_last_error() before using info. */
+/* Check handle and lib_last_error() before using info. */
 ```
 
 Successful creation returns size 4096, byte sum 522240, state 1 and the
@@ -204,10 +204,10 @@ cleanup. The program exits nonzero on failure.
 | 2. Values | Addition, unchanged caller values and unsigned wraparound. |
 | 3. Text | In/out copying, untouched bytes beyond the count, the 128-byte limit, oversized and null-buffer rejection. |
 | 4. File | A 128-byte bank-1 file read, byte sum, reopen-at-start behavior and output-buffer guards. The emulator checks the sum against the actual boot-file fixture. |
-| 5. ABI | All eight names/signatures; wrong signature (including a changed record field name), truncated scalar/record frames and oversized-frame rejection with unchanged caller data. This section alone uses low-level `bank_library_call` to test intentionally invalid calls. |
+| 5. ABI | All eight names/signatures; wrong signature (including a changed record field name), truncated scalar/record frames and oversized-frame rejection with unchanged caller data. This section alone uses low-level `lib_call` to test intentionally invalid calls. |
 | 6. Records and blocks | Record IN/OUT/INOUT copying, unchanged input, output zeroing, 32-bit values, signed state, fixed arrays, guards, NULL/alias rejection, correct chunk contents, one-live-block rule, transfer/object bounds, zero/stale handles, replacement handles and double-free rejection. |
 | 7. Unload | Freeing a still-open block, an empty DCC heap, directory-search preservation and full recovery of the shared transfer pool. |
-| 8. Reload | Old handles remain invalid, the final block byte is correct, and unloading frees a still-open block and leaves the DCC heap empty. After an SDK pool reset, a call and close report `BL_STALE` and leave the block now holding the frame's address untouched. |
+| 8. Reload | Old handles remain invalid, the final block byte is correct, and unloading frees a still-open block and leaves the DCC heap empty. After an SDK pool reset, a call and close report `LIB_STALE` and leave the block now holding the frame's address untouched. |
 
 This is a full regression example, not a timing benchmark or quick two-call
 demo. It loads the library twice and creates/initializes three 4 KiB blocks.
@@ -263,8 +263,8 @@ dcc-library-host-dir=../host/generated
 ```
 
 The client includes `API.H` from `host/generated/` and compiles
-`generated/B1HOST.C` with BANKLIB/BIOSBANK from the shared
-[BANKSDK](../BANKSDK/README.md) folder. Both configurations put shared
+`generated/B1HOST.C` with [DXSVC.C](../../COMMON/DXSVC.C), the
+[platform SDK](../../COMMON/BANKED-MEMORY.md). Both configurations put shared
 headers on the compiler's include path; the host also adds `generated`.
 Source files include header names, not relative paths into sibling projects.
 Do not edit

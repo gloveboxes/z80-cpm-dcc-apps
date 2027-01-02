@@ -1,7 +1,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "BANKMEM.H"
+#include "DXSVC.H"
 
 #define BANK_BYTES 5632U
 #define CHUNK_BYTES 256U
@@ -21,10 +21,10 @@ static unsigned long read_access_calls;
 static unsigned long write_access_calls;
 static unsigned long accesses_at_start;
 
-static int bank_write_access(bank_memory_handle_t handle, unsigned int offset,
+static int bank_write_access(bnk_handle_t handle, unsigned int offset,
                              const void *data, unsigned int bytes)
 {
-    if (!bank_memory_write(handle, offset, data, bytes))
+    if (!bnk_write(handle, offset, data, bytes))
         return 0;
     if (write_access_calls != 0xFFFFFFFFUL)
         ++write_access_calls;
@@ -33,10 +33,10 @@ static int bank_write_access(bank_memory_handle_t handle, unsigned int offset,
     return 1;
 }
 
-static int bank_read_access(bank_memory_handle_t handle, unsigned int offset,
+static int bank_read_access(bnk_handle_t handle, unsigned int offset,
                             void *data, unsigned int bytes)
 {
-    if (!bank_memory_read(handle, offset, data, bytes))
+    if (!bnk_read(handle, offset, data, bytes))
         return 0;
     if (read_access_calls != 0xFFFFFFFFUL)
         ++read_access_calls;
@@ -103,7 +103,7 @@ static unsigned char pattern_byte(unsigned int offset, unsigned int pattern)
 }
 
 /* Return 1 when complete, 0 on ESC, and -1 on a memory/API failure. */
-static int test_pattern(bank_memory_handle_t whole_bank, unsigned int pattern)
+static int test_pattern(bnk_handle_t whole_bank, unsigned int pattern)
 {
     unsigned int offset, i, phase, chunks_since_update;
     int key;
@@ -167,27 +167,27 @@ static int test_pattern(bank_memory_handle_t whole_bank, unsigned int pattern)
 
 static int allocator_checks(void)
 {
-    bank_memory_handle_t a, b, c, d, again_b, again_d;
+    bnk_handle_t a, b, c, d, again_b, again_d;
     unsigned char value;
 
-    a = bank_memory_allocate(1);
-    b = bank_memory_allocate(257);
-    c = bank_memory_allocate(1024);
-    d = bank_memory_allocate(2048);
-    if (!a || !b || !c || !d || bank_memory_size(a) != 256 ||
-        bank_memory_size(b) != 512 || bank_memory_size(c) != 1024 || bank_memory_size(d) != 2048)
+    a = bnk_alloc(1);
+    b = bnk_alloc(257);
+    c = bnk_alloc(1024);
+    d = bnk_alloc(2048);
+    if (!a || !b || !c || !d || bnk_size(a) != 256 ||
+        bnk_size(b) != 512 || bnk_size(c) != 1024 || bnk_size(d) != 2048)
         return 0;
 
     /* Full bursts take the direct public-BIOS path. Its base-range checks
      * must reject low memory, resident-page overlap and 16-bit wrapping. */
-    if (bank_memory_read(a, 0, (void *)0x80, 16) ||
-        bank_memory_write(a, 0, (void *)0x80, 16) ||
-        bank_memory_read(a, 0, (void *)0xFEF0, 32) ||
-        bank_memory_write(a, 0, (void *)0xFEF0, 32) ||
-        bank_memory_read(a, 0, (void *)0xFFF0, 32) ||
-        bank_memory_write(a, 0, (void *)0xFFF0, 32) ||
-        !bank_memory_read(a, 256, (void *)0xFFFF, 0) ||
-        !bank_memory_write(a, 256, (void *)0xFFFF, 0))
+    if (bnk_read(a, 0, (void *)0x80, 16) ||
+        bnk_write(a, 0, (void *)0x80, 16) ||
+        bnk_read(a, 0, (void *)0xFEF0, 32) ||
+        bnk_write(a, 0, (void *)0xFEF0, 32) ||
+        bnk_read(a, 0, (void *)0xFFF0, 32) ||
+        bnk_write(a, 0, (void *)0xFFF0, 32) ||
+        !bnk_read(a, 256, (void *)0xFFFF, 0) ||
+        !bnk_write(a, 256, (void *)0xFFFF, 0))
         return 0;
 
     value = 0xA5;
@@ -203,28 +203,28 @@ static int allocator_checks(void)
         buffer[0] != value)
         return 0;
 
-    if (!bank_memory_free(b) || !bank_memory_free(d))
+    if (!bnk_free(b) || !bnk_free(d))
         return 0;
-    again_b = bank_memory_allocate(257);
-    again_d = bank_memory_allocate(2048);
-    if (again_b != b || again_d != d || !bank_memory_free(again_b) ||
-        !bank_memory_free(again_d) || !bank_memory_free(a) || !bank_memory_free(c) || bank_memory_available() != BANK_BYTES)
+    again_b = bnk_alloc(257);
+    again_d = bnk_alloc(2048);
+    if (again_b != b || again_d != d || !bnk_free(again_b) ||
+        !bnk_free(again_d) || !bnk_free(a) || !bnk_free(c) || bnk_available() != BANK_BYTES)
         return 0;
     return 1;
 }
 
 int main(void)
 {
-    bank_memory_handle_t whole_bank;
+    bnk_handle_t whole_bank;
     unsigned int pattern;
     unsigned long cycle;
     int result, duration_done;
 
     puts("BANKED: resetting shared bank-1 heap (all old handles invalid).");
-    if (!bank_memory_reset())
+    if (!bnk_reset())
         return 1;
     printf("Usable extended RAM: %u bytes; base test buffer: %u bytes\n",
-           bank_memory_available(), CHUNK_BYTES);
+           bnk_available(), CHUNK_BYTES);
     puts("Test plan:");
     puts("  Allocation rounding, fragmentation, free/reuse and exhaustion.");
     puts("  One-byte transfers at allocation ends, bounds rejection and FEFFh.");
@@ -244,13 +244,13 @@ int main(void)
         return 1;
     }
 
-    whole_bank = bank_memory_allocate(BANK_BYTES);
+    whole_bank = bnk_alloc(BANK_BYTES);
     if (!whole_bank)
     {
         puts("FAIL: cannot allocate all usable banked SRAM.");
         return 1;
     }
-    if (bank_memory_allocate(1) || bank_memory_allocate(BANK_BYTES + 1U))
+    if (bnk_alloc(1) || bnk_alloc(BANK_BYTES + 1U))
     {
         puts("FAIL: full allocation did not exhaust the heap.");
         return 1;
@@ -293,12 +293,12 @@ int main(void)
             result = test_pattern(whole_bank, pattern);
             if (result < 0)
             {
-                bank_memory_free(whole_bank);
+                bnk_free(whole_bank);
                 return 1;
             }
             if (result == 0)
             {
-                bank_memory_free(whole_bank);
+                bnk_free(whole_bank);
                 printf("Stopped by ESC; iterations completed: %lu\n",
                        completed_iterations);
                 printf("Bank data access calls total/read/write: %lu/%lu/%lu\n",
@@ -331,12 +331,12 @@ int main(void)
 #endif
     }
 
-    if (!bank_memory_free(whole_bank) || bank_memory_available() != BANK_BYTES)
+    if (!bnk_free(whole_bank) || bnk_available() != BANK_BYTES)
     {
         puts("FAIL: heap did not return to its initial free size.");
         return 1;
     }
-    printf("Free banked memory: %u bytes\n", bank_memory_available());
+    printf("Free banked memory: %u bytes\n", bnk_available());
     printf("Iterations completed: %lu\n", completed_iterations);
     printf("Bank data access calls total/read/write: %lu/%lu/%lu\n",
            total_access_calls, read_access_calls, write_access_calls);

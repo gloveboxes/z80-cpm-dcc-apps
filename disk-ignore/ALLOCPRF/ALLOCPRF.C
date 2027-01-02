@@ -1,8 +1,7 @@
 /* Benchmark the BIOS ABI 1.0 bank-1 shared-pool extent allocator. */
 #include <stdio.h>
 #include <string.h>
-#include "BANKMEM.H"
-#include "BIOSBANK.H"
+#include "DXSVC.H"
 
 #ifndef ITERATIONS
 #define ITERATIONS 512U
@@ -29,26 +28,26 @@ static unsigned long elapsed(void)
 
 static int measure(unsigned int bytes, unsigned long *ms)
 {
-    unsigned int i, free_before = bank_memory_available();
-    bank_memory_handle_t handle;
+    unsigned int i, free_before = bnk_available();
+    bnk_handle_t handle;
     int success = 1;
     /* Warm up and verify size/cleanup before starting the stopwatch. */
-    handle = bank_memory_allocate(bytes);
-    if (!handle || bank_memory_size(handle) != bytes ||
-        !bank_memory_free(handle) || bank_memory_available() != free_before)
+    handle = bnk_alloc(bytes);
+    if (!handle || bnk_size(handle) != bytes ||
+        !bnk_free(handle) || bnk_available() != free_before)
         return 0;
     start();
     for (i = 0; i < ITERATIONS; ++i)
     {
-        handle = bank_memory_allocate(bytes);
-        if (!handle || !bank_memory_free(handle))
+        handle = bnk_alloc(bytes);
+        if (!handle || !bnk_free(handle))
         {
             success = 0;
             break;
         }
     }
     *ms = elapsed();
-    return success && *ms != 0xFFFFFFFFUL && bank_memory_available() == free_before;
+    return success && *ms != 0xFFFFFFFFUL && bnk_available() == free_before;
 }
 
 static void cell(unsigned long ms)
@@ -80,8 +79,8 @@ static int cases(void)
 
 int main(void)
 {
-    bank_memory_handle_t prefix;
-    bank_memory_handle_t holes[8];
+    bnk_handle_t prefix;
+    bnk_handle_t holes[8];
     unsigned int i;
     unsigned int free_before;
     int success;
@@ -89,8 +88,8 @@ int main(void)
     printf("%u allocate/free pairs per measurement; bank-1 extent allocation and free.\n", ITERATIONS);
     puts("Times include allocation, free, loop and result checks; no payload copies.");
     puts("Warm-up, size/free-space checks and printing are outside timing.");
-    free_before = bank_memory_available();
-    if (free_before != BMBIOS_HEAP_BYTES)
+    free_before = bnk_available();
+    if (free_before != BIO_HEAP_BYTES)
     {
         puts("FAIL: benchmark requires an empty heap; existing allocations preserved.");
         return 1;
@@ -100,7 +99,7 @@ int main(void)
     prefix = 0;
     if (success)
     {
-        prefix = bank_memory_allocate(1024U);
+        prefix = bnk_alloc(1024U);
         if (!prefix)
             success = 0;
         else
@@ -109,14 +108,14 @@ int main(void)
             success = cases();
         }
     }
-    if (!bank_memory_free(prefix) || bank_memory_available() != free_before)
+    if (!bnk_free(prefix) || bnk_available() != free_before)
         success = 0;
     memset(holes, 0, sizeof(holes));
     if (success)
     {
         for (i = 0; i < 8; ++i)
         {
-            holes[i] = bank_memory_allocate(256);
+            holes[i] = bnk_alloc(256);
             if (!holes[i])
             {
                 success = 0;
@@ -125,7 +124,7 @@ int main(void)
         }
         for (i = 0; i < 8; i += 2)
         {
-            if (!bank_memory_free(holes[i]))
+            if (!bnk_free(holes[i]))
                 success = 0;
             holes[i] = 0;
         }
@@ -136,9 +135,9 @@ int main(void)
         }
     }
     for (i = 0; i < 8; ++i)
-        if (!bank_memory_free(holes[i]))
+        if (!bnk_free(holes[i]))
             success = 0;
-    if (bank_memory_available() != free_before)
+    if (bnk_available() != free_before)
         success = 0;
     if (!success)
     {

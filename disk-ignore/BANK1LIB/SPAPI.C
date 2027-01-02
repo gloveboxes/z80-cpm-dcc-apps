@@ -1,7 +1,6 @@
 /* Generated from interface.json. Do not edit. */
 #include <string.h>
-#include "../PRIMEBK1/BIOSBANK.H"
-#include "../PRIMEBK1/BANKMEM.H"
+#include "DXSVC.H"
 #include "SPAPI.H"
 #define LIB_ACTION 0xE4D0
 #define LIB_FCB 0xE500
@@ -50,7 +49,7 @@ static unsigned int call_entry(const char *name, unsigned int context)
     unsigned int offset;
     if (!ready || (offset = find_entry(name)) == 0xffff)
         return 0;
-    return bmcall(LIB_CODE, LIB_STACK, offset, context);
+    return bio_call(LIB_CODE, LIB_STACK, offset, context);
 }
 
 static int load_module(void)
@@ -59,12 +58,12 @@ static int load_module(void)
     memset(fcb, 0, sizeof(fcb));
     memcpy(fcb + 1, "SPREADS LIB", 11);
     memset(mailbox, 0, sizeof(mailbox));
-    if (bmstat() != 0x0205 ||
-        !bmwrit(LIB_FCB, fcb, sizeof(fcb)) ||
-        !bmwrit(LIB_ACTION, mailbox, sizeof(mailbox)) || libop() != 0 ||
-        !bmread(LIB_ACTION, mailbox, sizeof(mailbox)) ||
+    if (bio_version() != 0x0205 ||
+        !bio_write(LIB_FCB, fcb, sizeof(fcb)) ||
+        !bio_write(LIB_ACTION, mailbox, sizeof(mailbox)) || libop() != 0 ||
+        !bio_read(LIB_ACTION, mailbox, sizeof(mailbox)) ||
         mailbox[1] != 0 || mailbox[2] != 4 ||
-        !bmread(LIB_EXPORTS, exports, sizeof(exports)))
+        !bio_read(LIB_EXPORTS, exports, sizeof(exports)))
         return 0;
     count = mailbox[2];
     ready = 1;
@@ -81,7 +80,7 @@ static int invalidate_module(void)
     mailbox[0] = 1;
     ready = 0;
     count = 0;
-    return bmwrit(LIB_ACTION, mailbox, sizeof(mailbox)) && libop() == 0;
+    return bio_write(LIB_ACTION, mailbox, sizeof(mailbox)) && libop() == 0;
 }
 
 /* The two-byte argument is copied to a separate bank-1 allocation. */
@@ -91,22 +90,22 @@ static unsigned int call_inout(const char *name, unsigned int *value)
     unsigned char block[16];
     if (!ready || !value)
         return 0;
-    handle = bmaloc(sizeof(block));
+    handle = bio_alloc(sizeof(block));
     if (!handle)
         return 0;
     memset(block, 0, sizeof(block));
     block[0] = (unsigned char)*value;
     block[1] = (unsigned char)(*value >> 8);
     result = 0;
-    if (bmwrit(handle, block, sizeof(block)))
+    if (bio_write(handle, block, sizeof(block)))
     {
         result = call_entry(name, handle);
-        if (bmread(handle, block, sizeof(block)))
+        if (bio_read(handle, block, sizeof(block)))
             *value = word_at(block);
         else
             result = 0;
     }
-    if (!bmfree(handle))
+    if (!bio_free(handle))
         result = 0;
     return result;
 }

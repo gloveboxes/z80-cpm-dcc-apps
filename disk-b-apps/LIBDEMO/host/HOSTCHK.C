@@ -4,8 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "BANKLIB.H"
-#include "BIOSBANK.H"
+#include "DXSVC.H"
 
 /* Preserve a bank-0 directory search across bank-1 library file activity. */
 static unsigned char search_fcb[36];
@@ -29,8 +28,8 @@ unsigned int hsopen(void)
     memset(search_fcb + 12, 0, 24);
     bdos(26, (int)search_dma);
     first_match = bdos(17, (int)search_fcb);
-    free_before_calls = bank_bios_available();
-    if (!bank_library_open("DATA.LIB"))
+    free_before_calls = bio_available();
+    if (!lib_open("DATA.LIB"))
         return 0;
     return 1;
 }
@@ -38,8 +37,8 @@ unsigned int hsopen(void)
 unsigned int hsclos(void)
 {
     unsigned int next_match = bdos(18, (int)search_fcb);
-    unsigned int unload_result = bank_library_close();
-    unsigned int free_after_calls = bank_bios_available();
+    unsigned int unload_result = lib_close();
+    unsigned int free_after_calls = bio_available();
 
     if (unload_result != 1 || first_match > 3 || next_match > 3 ||
         free_after_calls != free_before_calls)

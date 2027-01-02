@@ -1,4 +1,5 @@
-/* ROMLESS-SVC/1 shared service client for dcc applications.
+/* CP/M platform SDK for dcc applications: ROMLESS-SVC/1 shared services, timers,
+ * sound, LED display and banked memory.
  * DXSVC.C includes the required Z80 assembly transport and validated timer APIs.
  */
 #pragma once
@@ -550,3 +551,186 @@ int svc_models_poll_buffer(char *buffer, int capacity, int *truncated);
  * Returns a negative service error if refused. Success may reset the CPU
  * before this call returns. */
 int svc_reboot(void);
+
+/**
+ * @name Banked memory API
+ *
+ * Public banked BIOS ABI 1.0; present on every system, so no call needs setup
+ * or a capability check. bnk_* manages checked allocations in bank 1, lib_*
+ * loads and calls typed bank-1 .LIB files, and bio_* is the raw BIOS adapter
+ * under both. Handles are offsets in bank 1, never C pointers. Calls are
+ * synchronous; bank-1 code must not call them.
+ * @{
+ */
+/* BIOS entry addresses and geometry. Raw calls take HL=base pointer, DE=bank
+ * offset and BC=byte count (multiple of 16); carry clear/A=0 succeeds.
+ */
+#define BIO_HEAP 0xFF10 /* E=0..4 heap, 5 C CALL, 7 query, 8 library, 9 status */
+#define BIO_READ 0xFF00
+#define BIO_WRITE 0xFF03
+#define BIO_INFO 0xFF06
+#define BIO_CHECKED_READ 0xF806 /* A=handle page, DE=address in extent */
+#define BIO_CHECKED_WRITE 0xF809
+#define BIO_ABI 0x0100
+#define BIO_BURST_BYTES 16
+#define BIO_HEAP_START 0xC800
+#define BIO_HEAP_END 0xFF00
+#define BIO_HEAP_BYTES 5632U
+#define BIO_EXTENT_BYTES 256U
+
+/* Status from bnk_last_error() and bio_last_error(). */
+#define BIO_OK 0
+#define BIO_UNAVAILABLE 1
+#define BIO_ARGUMENT 2
+#define BIO_HANDLE 3
+#define BIO_MEMORY 4
+#define BIO_PINNED 5
+#define BIO_DISPATCH 6
+#define BIO_FORMAT 7
+#define BIO_IO 8
+#define BIO_STALE 9
+#define BIO_EXHAUSTED 10
+
+/* Actions in the 32-byte request for bio_control_library(). */
+#define BIO_LIBRARY_REQUEST_BYTES 32
+#define BIO_LIBRARY_LOAD 0
+#define BIO_LIBRARY_INVALIDATE 1
+#define BIO_LIBRARY_QUERY 2
+#define BIO_LIBRARY_INVOKE 3
+
+/* Reasons from lib_last_error(). */
+#define LIB_OK 0
+#define LIB_ABI 1
+#define LIB_IO 2
+#define LIB_FORMAT 3
+#define LIB_SIGNATURE 4
+#define LIB_MEMORY 5
+#define LIB_DISPATCH 6
+#define LIB_ARGUMENT 7
+#define LIB_BOUNDS 8
+#define LIB_CLEANUP 9
+#define LIB_LIFECYCLE 10
+#define LIB_EXHAUSTED 11
+#define LIB_STALE 12
+#define LIB_FRAME_MAX 256
+#define LIB_SIGNATURE_MAX 255
+/** Bank-1 libraries may read this per-call, non-repeating object token. */
+#define LIB_TOKEN_ADDRESS 0xE4D6
+
+typedef unsigned int bnk_handle_t;
+
+/** Per-function export cache; zero-initialize one per name/signature pair. */
+typedef struct {
+    unsigned int generation;
+    unsigned int index;
+} lib_binding_t;
+
+/** BIOS description filled by bio_query(). */
+typedef struct {
+    unsigned int bytes, revision, abi, features;
+    unsigned int pool_start, pool_bytes, allocation_bytes, burst_bytes;
+    unsigned int byte_read, byte_write, library_request, library_request_bytes;
+    unsigned int exports_address, image_origin, code_handle, stack_handle;
+    unsigned int token_address, frame_bytes, export_count, signature_bytes;
+    unsigned int allocator_revision, checked_read, checked_write, reserved;
+} bio_info_t;
+
+/* Distinct external prefixes are required by the CP/M linker. */
+#define bnk_available dx_availbank
+#define bnk_reset dx_clearbank
+#define bnk_call bio_call
+#define lib_call dx_calllib
+#define lib_call_bound dx_boundlib
+#define lib_check dx_checklib
+#define lib_export_name dx_namelib
+#define lib_export_signature dx_signaturelib
+#define bio_available dx_freebytes
+#define bio_reset dx_wipepool
+#define bio_control_library dx_controllib
+#define bio_read_bytes dx_inbytes
+#define bio_write_bytes dx_outbytes
+
+/** Allocate 1..BIO_HEAP_BYTES, rounded up to 256; return a handle or 0. */
+bnk_handle_t bnk_alloc(unsigned int bytes);
+/** Release an allocation; returns 1 on success. Handle 0 succeeds. */
+int bnk_free(bnk_handle_t handle);
+/** Return an allocation's rounded capacity in bytes, or 0 on failure. */
+unsigned int bnk_size(bnk_handle_t handle);
+/** Return total free pool bytes, which may be fragmented. */
+unsigned int bnk_available(void);
+/**
+ * Copy bytes between an allocation and bank-0 memory. Handle, offset and length
+ * are checked before either side is touched. Return 1 on success, 0 on failure.
+ */
+int bnk_read(bnk_handle_t handle, unsigned int offset, void *buffer,
+             unsigned int bytes);
+int bnk_write(bnk_handle_t handle, unsigned int offset, const void *buffer,
+              unsigned int bytes);
+/** Destructive: invalidate every shared-pool handle. Returns 1 on success. */
+int bnk_reset(void);
+/** Return the BIO_* status of the latest bnk_* or bio_* operation. */
+unsigned int bnk_last_error(void);
+
+/**
+ * Load a .LIB and run its onload hook. filename is NAME, NAME.LIB or
+ * A:..D:NAME.LIB. Returns 1, or 0 with a reason in lib_last_error(). An already
+ * open library is kept and reported as LIB_ARGUMENT.
+ */
+unsigned int lib_open(const char *filename);
+/** Run onunload and unload the library. Returns 1 on success. */
+unsigned int lib_close(void);
+/** Return nonzero only while the open library and pool epoch are current. */
+unsigned int lib_check(void);
+/** Return the number of exports in the open library. */
+unsigned int lib_export_count(void);
+/** Copy an export's name into name, which holds at least nine bytes. */
+unsigned int lib_export_name(unsigned int index, char *name);
+/** Copy an export's signature; capacity is 1..LIB_SIGNATURE_MAX+1. */
+unsigned int lib_export_signature(unsigned int index, char *signature,
+                                  unsigned int capacity);
+/**
+ * Call an export after matching its complete signature. frame is the packed
+ * body (1..LIB_FRAME_MAX bytes), updated only on success. Prefer the wrappers
+ * dccmake generates, which use lib_call_bound() to match once per load.
+ */
+unsigned int lib_call(const char *name, const char *signature, void *frame,
+                      unsigned int bytes);
+unsigned int lib_call_bound(lib_binding_t *binding, const char *name,
+                            const char *signature, void *frame,
+                            unsigned int bytes);
+/** Return or set the LIB_* reason for the latest library operation. */
+unsigned int lib_last_error(void);
+void lib_set_error(unsigned int error);
+
+/** Return the BIOS ABI version word, major << 8 | minor. */
+unsigned int bio_version(void);
+unsigned int bio_alloc(unsigned int bytes);
+unsigned int bio_size(unsigned int handle);
+unsigned int bio_available(void);
+int bio_free(unsigned int handle);
+int bio_reset(void);
+/** Successful bio_reset() calls made by this program. Every pool reset must go
+ * through it: owners compare this count to detect a recycled extent without
+ * entering bank 1.
+ */
+extern unsigned int bio_pool_resets;
+/* Raw copies return 1 for success, 0 for an error. bio_read()/bio_write() need a
+ * multiple of 16 bytes; the _bytes forms accept any count.
+ */
+int bio_read(unsigned int bank_address, void *base, unsigned int bytes);
+int bio_write(unsigned int bank_address, const void *base, unsigned int bytes);
+int bio_read_bytes(unsigned int bank_address, void *base, unsigned int bytes);
+int bio_write_bytes(unsigned int bank_address, const void *base, unsigned int bytes);
+/** Call a dcc C function at code_handle+entry_offset with one bank-1 pointer. */
+unsigned int bio_call(unsigned int code_handle, unsigned int stack_handle,
+                      unsigned int entry_offset, unsigned int context_handle);
+/** Fill info; returns 1 on success. */
+int bio_query(bio_info_t *info);
+/** Submit a library request and read the completed record back. */
+int bio_control_library(unsigned int request_address, void *request);
+/** Submit a request whose only result is its status. Used for library calls,
+ * whose results return in the call frame.
+ */
+int bio_invoke_library(unsigned int request_address, void *request);
+unsigned int bio_last_error(void);
+/** @} */

@@ -1,7 +1,7 @@
 # ALLOCPRF: banked allocator performance
 
 The build uses shared bank-memory and BIOS support from
-[BANKSDK](../BANKSDK/README.md), not private copies in this example.
+the [DXSVC SDK](../../COMMON/BANKED-MEMORY.md), not private copies in this example.
 
 Copy `ALLOCPRF.COM` to a CP/M disk and run `ALLOCPRF`. It requires the matching
 BIOS ABI 1.0 firmware and CP/M system image, and millisecond stopwatch on port

@@ -203,7 +203,7 @@ static int check_bulk(void)
     struct i_verify report;
     int rc, count, i, available, total, phase, bytes;
     char last_key[4];
-    bhandle witness;
+    bnk_handle_t witness;
 
     test_schema("BULK", I_RECSZ, 4);
     schema.table[0].keys = 2;
@@ -213,9 +213,9 @@ static int check_bulk(void)
     schema.table[1] = schema.table[0];
     strcpy(schema.table[1].name, "SINGLE");
     CHECK(db_new("BULK.CFG", &schema) == I_OK, 81);
-    available = bavail();
+    available = bnk_available();
     CHECK(db_batch(0, 0, 0, &count) == I_OK && !count &&
-        bavail() == available &&
+        bnk_available() == available &&
         db_batch(-1, bulk_input, 128, &count) == I_ENTBL &&
         db_batch(0, 0, 128, &count) == I_ESIZE &&
         db_batch(0, bulk_input, 4097, &count) == I_ESIZE, 82);
@@ -234,7 +234,7 @@ static int check_bulk(void)
         count == 8, 84);
     outp(5, 149);
     CHECK(db_info(0, &info) == I_OK && info.records == 40 &&
-        info.slots == 40 && bavail() == available - DB_BULK_BYTES, 85);
+        info.slots == 40 && bnk_available() == available - DB_BULK_BYTES, 85);
     rc = check_fetch();
     if (rc != I_OK)
         return rc;
@@ -310,7 +310,7 @@ static int check_bulk(void)
     }
     CHECK(rc == I_ENREC && total == 42 && !memcmp(last_key, "0042", 4) &&
         db_rebuild(0) == I_OK && db_verify(0, &report) == I_OK, 102);
-    CHECK(db_close() == I_OK && bavail() == available + 512 &&
+    CHECK(db_close() == I_OK && bnk_available() == available + 512 &&
         db_open("BULK.CFG") == I_OK &&
         db_scan(0, 0, 0, 0, &scan, bulk_output, 4096, DB_SLOTS) == I_ENREC &&
         scan.count == 42, 103);
@@ -320,10 +320,10 @@ static int check_bulk(void)
     CHECK(db_call(DB_BIND, 0, 0xffff, &bytes, sizeof(bytes)) == I_ESIZE, 106);
     for (phase = 0; phase < 4; ++phase)
     {
-        CHECK(breset(), 107);
-        witness = bmalloc(DB_BULK_BYTES);
+        CHECK(bnk_reset(), 107);
+        witness = bnk_alloc(DB_BULK_BYTES);
         memset(bulk_output, 0x5a, 4096);
-        CHECK(witness && bwrite(witness, 0, bulk_output, 4096), 108);
+        CHECK(witness && bnk_write(witness, 0, bulk_output, 4096), 108);
         if (!phase)
             rc = db_batch(0, bulk_input, I_RECSZ, &count);
         else if (phase == 1)
@@ -342,10 +342,10 @@ static int check_bulk(void)
             rc = db_pick(0, 0, bulk_input, 1, 4, 0, bulk_output, 4096);
         }
         CHECK(rc == I_EBANK && !count && db_close() == I_EBANK &&
-            bsize(witness) == DB_BULK_BYTES && bread(witness, 0, bulk_output, 4096), 109);
+            bnk_size(witness) == DB_BULK_BYTES && bnk_read(witness, 0, bulk_output, 4096), 109);
         for (i = 0; i < 4096; ++i)
             CHECK(bulk_output[i] == 0x5a, 110);
-        CHECK(bfree(witness) && db_open("BULK.CFG") == I_OK &&
+        CHECK(bnk_free(witness) && db_open("BULK.CFG") == I_OK &&
             db_scan(0, 0, 0, 0, &scan, bulk_output, 4096, DB_SLOTS) == I_ENREC &&
             scan.count == 42, 111);
     }

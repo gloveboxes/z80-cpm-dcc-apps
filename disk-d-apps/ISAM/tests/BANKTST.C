@@ -5,8 +5,7 @@
 #include "unistd.h"
 #include "../isam.h"
 #include "API.H"
-#include "BANKLIB.H"
-#include "BANKMEM.H"
+#include "DXSVC.H"
 
 #define CHECK(test, code) if (!(test)) return code
 static struct db_schema schema;
@@ -64,14 +63,14 @@ static int check_transfer(void)
     CHECK(db_table("BOUNDARY") == 0 && db_table("ABSENT") == I_ENTBL, 62);
     memset(invalid, 0x5a, sizeof(invalid));
     CHECK(iscall(DB_STATS, 0, 0, invalid, 129) == 0 &&
-        bank_library_last_error() == BL_BOUNDS &&
+        lib_last_error() == LIB_BOUNDS &&
         iscall(DB_STATS, 0, 0, 0, 1) == 0 &&
-        bank_library_last_error() == BL_ARGUMENT, 63);
+        lib_last_error() == LIB_ARGUMENT, 63);
     CHECK(db_call(DB_STATS, 0, 0, invalid, 1) == I_ESIZE &&
         db_call(DB_RESET, 0, 0, invalid, 1) == I_ESIZE &&
         db_call(125, 0, 0, 0, 0) == I_EBANK &&
         db_call(-1, 0, 0, invalid, 1) == I_EBANK &&
-        bank_library_last_error() == BL_OK, 64);
+        lib_last_error() == LIB_OK, 64);
     for (i = 0; i < sizeof(invalid); ++i)
         CHECK(invalid[i] == 0x5a, 65);
     for (i = 0; i < I_RECSZ; ++i)

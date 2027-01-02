@@ -1,6 +1,6 @@
 # MEMPERF: banked SRAM copy benchmark
 
-Shared bank-memory and BIOS support comes from [BANKSDK](../BANKSDK/README.md),
+Shared bank-memory and BIOS support comes from the [DXSVC SDK](../../COMMON/BANKED-MEMORY.md),
 not private copies in this example.
 
 Build from this folder with the sibling DCC toolchain:
@@ -15,7 +15,7 @@ port `17h` and frees its own banked allocation before exit.
 
 Each timed direction repeats a 4,096-byte workload **32 times**, moving
 128 KiB without enlarging the 4 KiB buffer or bank allocation. Per repeat,
-the bulk case uses one 4 KiB BANKMEM API call and two 2 KiB local `memcpy`
+the bulk case uses one 4 KiB `bnk_*` API call and two 2 KiB local `memcpy`
 calls. The chunk case uses 16 calls of 256 bytes in either memory type.
 Preparation, poisoning, verification and printing are outside the timed
 intervals. Both directions are verified afterward. Reported milliseconds
@@ -29,10 +29,10 @@ and CP/M system images; SDK initialization alone does not reset the pool.
 A single 4 KiB copy measured with whole milliseconds can only report
 800.0 KiB/s at 5 ms or 666.6 KiB/s at 6 ms. That is too coarse to diagnose
 small changes. Repetition amortizes this rounding without subtracting
-estimated overhead or bypassing the checked BANKMEM API. Loop, C-call and
+estimated overhead or bypassing the checked `bnk_*` API. Loop, C-call and
 live allocation-validation costs remain part of the measurement.
 
-`bmalloc`, `bfree` and `bsize` execute in bank 1; transfers use the mirrored
+`bnk_alloc`, `bnk_free` and `bnk_size` execute in bank 1; transfers use the mirrored
 READ/WRITE gateway. See [BANKED/BIOS-ABI.md](../BANKED/BIOS-ABI.md) for the
 current ABI and [ALLOCPRF](../ALLOCPRF/README.md) for allocator timing.
 

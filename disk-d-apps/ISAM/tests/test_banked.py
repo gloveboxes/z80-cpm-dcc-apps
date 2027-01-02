@@ -39,10 +39,10 @@ class BankedIsam(unittest.TestCase):
         cls.extra_builds = tempfile.TemporaryDirectory(prefix="isam-build-test-")
         cls.addClassCleanup(cls.extra_builds.cleanup)
         cls.extra = Path(cls.extra_builds.name)
-        sdk = REPO / "Apps/disk-b-apps/BANKSDK"
+        sdk = REPO / "Apps/COMMON"
         inputs = [APP / "tests/PAGETST.C", APP / "isclient.c",
                   APP / "generated/B1HOST.C",
-                  *(sdk / name for name in ("BANKLIB.C", "BANKMEM.C", "BIOSBANK.C"))]
+                  sdk / "DXSVC.C"]
         build(cls.extra, "dcc-input=" + ",".join(map(str, inputs)),
               "dcc-output=PAGETST", "dcc-stack-check=true",
               "dcc-stack-bytes=2048", f"dcc-build-dir={cls.extra / 'pages'}",
@@ -199,7 +199,7 @@ class BankedIsam(unittest.TestCase):
 
     def test_native_client_size_budget(self):
         sizes = {}
-        for name in ("ISCLIENT", "B1HOST", "BANKLIB", "BANKMEM", "BIOSBANK"):
+        for name in ("ISCLIENT", "B1HOST", "DXSVC"):
             lines = (APP / f"doctor/build/{name}.LNK").read_text().splitlines()
             sizes[name] = int(next(
                 line.split()[-1] for line in lines if line.startswith("size code ")))

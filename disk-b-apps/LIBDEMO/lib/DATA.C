@@ -3,7 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "BANKLIB.H"
+#include "DXSVC.H"
 
 struct BlockSpec {
     unsigned int seed;
@@ -126,7 +126,7 @@ unsigned int blknew(const struct BlockSpec *spec, struct BlockInfo *info)
     for (i = 0; i < BLOCK_BYTES; ++i)
         block_data[i] = (unsigned char)(spec->seed + i);
     /* A runtime token is a handle, never a bank-1 pointer. */
-    block_handle = *(unsigned int *)BANK_LIBRARY_CALL_TOKEN_ADDRESS;
+    block_handle = *(unsigned int *)LIB_TOKEN_ADDRESS;
     info->handle = block_handle;
     info->size = BLOCK_BYTES;
     /* Each full 256-byte cycle contains all byte values, regardless of seed. */

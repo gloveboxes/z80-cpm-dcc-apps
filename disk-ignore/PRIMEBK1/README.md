@@ -1,9 +1,8 @@
 # BANKCODE: direct entry into two bank-1 functions
 
-Shared banked-memory and BIOS support lives in [BANKSDK](../BANKSDK/README.md).
-For compiler-generated typed library calls, its [BANKLIB.H](../BANKSDK/BANKLIB.H)
-and [BANKLIB.C](../BANKSDK/BANKLIB.C) provide signature-checked dispatch and bounded
-cross-bank value transfers. See [LIBDEMO](../LIBDEMO/README.md) for automatic
+Shared banked-memory and BIOS support lives in the [DXSVC SDK](../../COMMON/BANKED-MEMORY.md).
+For compiler-generated typed library calls, its `lib_*` API
+provides signature-checked dispatch and bounded cross-bank value transfers. See [LIBDEMO](../LIBDEMO/README.md) for automatic
 exports, runtime enumeration, and bank-owned objects accessed through handles.
 
 This DCC application allocates one bank-1 code block, two 512-byte stacks and
@@ -13,7 +12,7 @@ prime after an 8-bit input. The bank-0 application passes the offset to
 BIOS service operation 5 (CALL). Both functions use the same primality helper and
 keep their mutable state in their own context block.
 
-`bmcall(code, stack, entry_offset, context)` sets HL to the live code handle,
+`bio_call(code, stack, entry_offset, context)` sets HL to the live code handle,
 BC to a distinct live stack handle, IX to a 16-bit byte offset, and IY to the
 bank-1 context pointer. CALL checks that the offset is strictly within
 the rounded code allocation, then enters `code + entry_offset`. It puts the

@@ -1,7 +1,6 @@
 #include <stdio.h>
 #include <string.h>
-#include "BANKMEM.H"
-#include "BIOSBANK.H"
+#include "DXSVC.H"
 
 extern unsigned char bcode[];
 extern unsigned char bfix[];
@@ -113,7 +112,7 @@ BC_COMPOSITE:
 _bend:
 #endasm
 
-static int check_case(bank_memory_handle_t code, bank_memory_handle_t stack, bank_memory_handle_t context,
+static int check_case(bnk_handle_t code, bnk_handle_t stack, bnk_handle_t context,
                       unsigned int entry, unsigned int input,
                       unsigned int output, unsigned int last, int next)
 {
@@ -124,13 +123,13 @@ static int check_case(bank_memory_handle_t code, bank_memory_handle_t stack, ban
     if (stack)
     {
         memset(stack_tail, 0xA5, sizeof(stack_tail));
-        if (!bank_memory_write(stack, 512 - sizeof(stack_tail), stack_tail, sizeof(stack_tail)))
+        if (!bnk_write(stack, 512 - sizeof(stack_tail), stack_tail, sizeof(stack_tail)))
             return 0;
     }
-    result = bank_bios_call(code, stack, entry, context);
-    if (!bank_memory_read(context, 0, data, sizeof(data)))
+    result = bio_call(code, stack, entry, context);
+    if (!bnk_read(context, 0, data, sizeof(data)))
         return 0;
-    if (!bank_memory_read(stack, 512 - sizeof(stack_tail), stack_tail, sizeof(stack_tail)) ||
+    if (!bnk_read(stack, 512 - sizeof(stack_tail), stack_tail, sizeof(stack_tail)) ||
         (stack_tail[14] == 0xA5 && stack_tail[15] == 0xA5))
         return 0;
     if (next)
@@ -144,7 +143,7 @@ static int check_case(bank_memory_handle_t code, bank_memory_handle_t stack, ban
 
 int main(void)
 {
-    bank_memory_handle_t code, stack_a, stack_b, context_a, context_b;
+    bnk_handle_t code, stack_a, stack_b, context_a, context_b;
     unsigned int code_bytes, fix_offset, next_fix, next_entry, sub_address, free_before;
     unsigned char image[192], data[16];
     int passed, freed;
@@ -165,12 +164,12 @@ int main(void)
         return 1;
     }
 
-    free_before = bank_memory_available();
-    code = bank_memory_allocate(code_bytes);
-    stack_a = bank_memory_allocate(512);
-    stack_b = bank_memory_allocate(512);
-    context_a = bank_memory_allocate(16);
-    context_b = bank_memory_allocate(16);
+    free_before = bnk_available();
+    code = bnk_alloc(code_bytes);
+    stack_a = bnk_alloc(512);
+    stack_b = bnk_alloc(512);
+    context_a = bnk_alloc(16);
+    context_b = bnk_alloc(16);
     if (!code || !stack_a || !stack_b || !context_a || !context_b)
     {
         puts("FAIL: could not allocate code, stacks and contexts.");
@@ -182,17 +181,17 @@ int main(void)
     image[fix_offset + 1] = (unsigned char)(sub_address >> 8);
     image[next_fix] = (unsigned char)sub_address;
     image[next_fix + 1] = (unsigned char)(sub_address >> 8);
-    if (!bank_memory_write(code, 0, image, code_bytes))
+    if (!bnk_write(code, 0, image, code_bytes))
     {
         puts("FAIL: could not copy bank-1 prime code.");
         goto cleanup;
     }
     memset(data, 0, sizeof(data));
     data[0] = 30;
-    if (!bank_memory_write(context_a, 0, data, sizeof(data)))
+    if (!bnk_write(context_a, 0, data, sizeof(data)))
         goto cleanup;
     data[0] = 30;
-    if (!bank_memory_write(context_b, 0, data, sizeof(data)))
+    if (!bnk_write(context_b, 0, data, sizeof(data)))
         goto cleanup;
 
     if (!check_case(code, stack_a, context_a, 0, 30, 10, 29, 0) ||
@@ -202,7 +201,7 @@ int main(void)
         goto cleanup;
     }
     data[0] = 50;
-    if (!bank_memory_write(context_a, 0, data, 1) || !bank_memory_write(context_b, 0, data, 1) ||
+    if (!bnk_write(context_a, 0, data, 1) || !bnk_write(context_b, 0, data, 1) ||
         !check_case(code, stack_a, context_a, 0, 50, 15, 47, 0) ||
         !check_case(code, stack_b, context_b, next_entry, 50, 53, 0, 1))
     {
@@ -210,9 +209,9 @@ int main(void)
         goto cleanup;
     }
     data[0] = 254;
-    if (!bank_memory_write(context_b, 0, data, 1) ||
+    if (!bnk_write(context_b, 0, data, 1) ||
         !check_case(code, stack_b, context_b, next_entry, 254, 0, 0, 1) ||
-        !bank_memory_read(context_a, 0, data, sizeof(data)) ||
+        !bnk_read(context_a, 0, data, sizeof(data)) ||
         data[0] != 50 || data[1] != 15 || data[2] != 47)
     {
         puts("FAIL: no-next-prime case or context isolation.");
@@ -221,12 +220,12 @@ int main(void)
     passed = 1;
 
 cleanup:
-    if (context_b && !bank_memory_free(context_b)) freed = 0;
-    if (context_a && !bank_memory_free(context_a)) freed = 0;
-    if (stack_b && !bank_memory_free(stack_b)) freed = 0;
-    if (stack_a && !bank_memory_free(stack_a)) freed = 0;
-    if (code && !bank_memory_free(code)) freed = 0;
-    if (!freed || bank_memory_available() != free_before)
+    if (context_b && !bnk_free(context_b)) freed = 0;
+    if (context_a && !bnk_free(context_a)) freed = 0;
+    if (stack_b && !bnk_free(stack_b)) freed = 0;
+    if (stack_a && !bnk_free(stack_a)) freed = 0;
+    if (code && !bnk_free(code)) freed = 0;
+    if (!freed || bnk_available() != free_before)
     {
         puts("FAIL: bank-1 heap was not restored.");
         return 1;
