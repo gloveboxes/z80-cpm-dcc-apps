@@ -24,8 +24,8 @@ static void no_out(uint8_t) {}
 static disk_controller_t disk = {no_out, no_in, no_out, no_in, no_out, no_in};
 static std::string output;
 static std::deque<uint8_t> keys;
-static unsigned timer_command, timer_bytes, duration, timer_polls[2];
-static unsigned thinking_starts, speaker_status_reads, speaker_status_index;
+static unsigned timer_command, timer_bytes, duration, timer_polls;
+static unsigned speaker_status_reads, speaker_status_index;
 static bool speaker_present;
 static std::vector<uint8_t> speaker_packet;
 static std::vector<unsigned> tones;
@@ -35,9 +35,8 @@ static uint8_t input(uint8_t port)
 {
     if (port == 21)
         return speaker_present && speaker_status_index++ == 0 ? 1 : 0;
-    assert(port == 23 && (timer_command == 0x20 || timer_command == 0x21));
-    unsigned id = timer_command - 0x20;
-    return timer_polls[id]++ < (id == 0 ? 3u : 4u);
+    assert(port == 23 && timer_command == 0x20);
+    return timer_polls++ < 3u;
 }
 
 static void out(uint8_t port, uint8_t byte)
@@ -66,15 +65,13 @@ static void out(uint8_t port, uint8_t byte)
         if (timer_bytes == 2) duration = byte;
         else duration |= unsigned(byte) << 8;
         if (--timer_bytes == 0) {
-            unsigned id = timer_command - 0x10;
-            assert(duration == (id == 0 ? 120u : 10000u));
-            timer_polls[id] = 0;
-            if (id == 1) ++thinking_starts;
+            assert(timer_command == 0x10 && duration == 120);
+            timer_polls = 0;
         }
     } else {
         timer_command = byte;
-        if (byte == 0x10 || byte == 0x11) timer_bytes = 2;
-        else assert(byte == 0x20 || byte == 0x21);
+        if (byte == 0x10) timer_bytes = 2;
+        else assert(byte == 0x20);
     }
 }
 
@@ -291,13 +288,23 @@ static void thinking_tests()
     keys = {27};
     assert(call("confirm_quit") == 0);
     call("start_game");
+    // e2-e4 e7-e5: past the start position, so the tip is searched.
+    const uint8_t moved[][4] = {{20, 52, 0, 4}, {100, 68, 0, 4}};
+    for (const auto &move : moved) {
+        std::memcpy(memory + SCRATCH + 0x100, move, 4);
+        call("play_move", {SCRATCH + 0x100});
+    }
     const unsigned status_reads = speaker_status_reads;
+    output.clear();
     call("show_tip");
-    assert(tones.size() >= 3 && tones.back() == 50);
-    assert(thinking_starts == tones.size());
-    for (unsigned i = 0; i + 1 < tones.size(); ++i) assert(tones[i] == 5);
+    assert(tones.size() == 1 && tones[0] == 50);
+    unsigned updates = 0;
+    for (size_t at = output.find("Nodes: "); at != std::string::npos;
+         at = output.find("Nodes: ", at + 1))
+        ++updates;
+    assert(updates >= 3);
     assert(speaker_status_reads == status_reads);
-    puts("Z80 10-second timer and nonblocking 2000 Hz thinking packets PASS");
+    puts("Z80 live node counter and completion pip PASS");
 }
 
 int main(int argc, char **argv)

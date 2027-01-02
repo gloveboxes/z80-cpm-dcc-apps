@@ -33,14 +33,13 @@ impossible position, or history that does not match the board) is ignored and
 a new game starts. The file is written with CP/M BDOS sequential-record calls
 rather than stdio, which would add about 6 KB of runtime to the program.
 
-A 1000 Hz, 5 ms speaker pip sounds every 5 seconds during CPU and tip
-searches while calculation continues. A 1000 Hz, 50 ms pip signals that the
-search has finished. The timer and cancellation keys are checked every 50
-search nodes. The game runs silently when the speaker is unavailable.
+During CPU and tip searches, the Nodes count in the side panel updates every
+250 nodes. A 1000 Hz, 50 ms speaker pip signals that the search has finished. The
+timer and cancellation keys are checked every 50 search nodes. The game runs
+silently when the speaker is unavailable.
 
 The CPU and tips use the same iterative-deepening alpha-beta **minimax**
-engine over the same move generator, and evaluates tips at the current level. Opening tips randomly choose
-among moves scoring within 20 evaluation points of the best move. Evaluation is material (man 100, king 170)
+engine over the same move generator, and evaluates tips at the current level. Evaluation is material (man 100, king 170)
 plus placement: men advance toward the crowning rank and favour central
 squares, kings favour the centre. Make/unmake update the evaluation
 incrementally, captures extend the search below the root, killer moves order
@@ -48,6 +47,10 @@ quiet cutoff moves, and a 14-ply guard bounds every line. A search is capped
 at 40,000 nodes; if the cap is reached it uses the last fully completed depth,
 so Hard can fall back to five plies in busy positions. This is a small Z80
 engine, not tournament strength.
+
+The CPU's answer to White's first move comes from a small built-in table, and
+a tip before that move is a random one of the seven openings. Both appear at once at every
+level (the panel shows search depth 0). All later moves and tips are searched.
 
 A capture chain is entered one landing at a time; the board changes when the
 chain is complete. This also allows a king to return to its starting square.
@@ -138,7 +141,7 @@ It runs:
 - The full UI under a mock CP/M console: cursor and colour rendering, buffer
   boundaries, every byte value, drawing-time input, arrows and Escape
   timeout, human/CPU turns, non-mutating tips, crowning through the UI,
-  nonblocking thinking pips, quit-during-search, and save prompt,
+  the live node counter, quit-during-search, and save prompt,
   round trip, write-failure handling and corrupt-file rejection against an
   in-memory CP/M file.
 - A complete `ntvcm` startup, save, restore and discard of `CHECKERS.SAV`,

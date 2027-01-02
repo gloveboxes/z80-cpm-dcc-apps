@@ -581,8 +581,32 @@ static void tip_tests(void)
     puts("CHESS levels and tips PASS");
 }
 
+static void opening_reply_tests(void)
+{
+    static Move white[MAX_MOVES];
+    Move m;
+    Undo u;
+    int i, count;
+
+    new_position();
+    check(!opening_reply(&m), "no opening reply for White");
+    count = generate_moves(0);
+    check(count == 20, "White opening count");
+    memcpy(white, moves[0], count * sizeof(Move));
+    for (i = 0; i < count; ++i) {
+        new_position();
+        make_move(&white[i], &u);
+        record_position();
+        check(opening_reply(&m), "legal reply to every White opening");
+        make_move(&m, &u);
+        record_position();
+        check(!opening_reply(&m), "no reply after the first move");
+    }
+}
+
 int main(void)
 {
+    opening_reply_tests();
     perft_tests();
     rule_tests();
     eval_tests();

@@ -819,10 +819,11 @@ static int choose_tip(Move *tip, int max_depth)
     return ok;
 }
 
+static const signed char back_rank[8] = {ROOK, KNIGHT, BISHOP, QUEEN,
+                                         KING, BISHOP, KNIGHT, ROOK};
+
 static void new_position(void)
 {
-    static const signed char back_rank[8] = {ROOK, KNIGHT, BISHOP, QUEEN,
-                                            KING, BISHOP, KNIGHT, ROOK};
     int f;
 
     clear_board();
@@ -842,6 +843,55 @@ static void new_position(void)
     history_count = 0;
     engine_failed = 0;
     record_position();
+}
+
+static int start_piece(int square)
+{
+    int rank = square >> 4, file = square & 7;
+
+    if (rank == 0) return back_rank[file];
+    if (rank == 7) return -back_rank[file];
+    return rank == 1 ? PAWN : rank == 6 ? -PAWN : 0;
+}
+
+/* Black's answer to White's first move, taken from a table so it is played at
+   once at every level. Returns 0 for any other position. */
+static int opening_reply(Move *choice)
+{
+    int s, p, was, i, from = -1, to = -1, reply_from, reply_to;
+
+    if (side != BLACK) return 0;
+    for (s = 0; s < 128; ++s) {
+        if (s & 0x88) {
+            s += 7;
+            continue;
+        }
+        p = board[s];
+        was = start_piece(s);
+        if (p == was) continue;
+        if (p == 0 && was > 0 && from < 0) from = s;
+        else if (was == 0 && p > 0 && to < 0) to = s;
+        else return 0;
+    }
+    if (from < 0 || to < 0 || board[to] != start_piece(from)) return 0;
+
+    reply_from = 113; /* b8-c6 */
+    reply_to = 82;
+    if (to == 49 || to == 50) { /* b4 or c4: g8-f6 */
+        reply_from = 118;
+        reply_to = 85;
+    } else if (to == 54) { /* g4: h7-h5 */
+        reply_from = 103;
+        reply_to = 71;
+    }
+    generate_moves(0);
+    for (i = 0; i < move_count[0]; ++i)
+        if (moves[0][i].from == reply_from && moves[0][i].to == reply_to) {
+            memcpy(choice, &moves[0][i], sizeof(Move));
+            completed_depth = node_count = 0;
+            return 1;
+        }
+    return 0;
 }
 
 #ifndef CHESS_TEST
@@ -864,8 +914,7 @@ static void new_position(void)
 #define KEY_RIGHT 259
 #define KEY_ESCAPE 260
 #define KEY_QUIT 261
-#define THINK_TIMER 1
-#define THINK_INTERVAL_MS 10000
+#define NODE_DISPLAY_STEP 250
 
 static unsigned char console_buffer[CONSOLE_BUFFER_SIZE];
 static unsigned console_used;
@@ -896,11 +945,6 @@ static inline void write_byte(unsigned char byte)
 static inline void search_pip(void)
 {
     if (sound_available) snd_tone(1, 2000, 50);
-}
-
-static void start_thinking(void)
-{
-    if (sound_available) svc_start_timer(THINK_TIMER, THINK_INTERVAL_MS);
 }
 
 static void write_text(const char *text)
@@ -973,6 +1017,12 @@ static void panel_line(int row, const char *text)
     cursor(row, PANEL_COL);
     write_text("\033[0m\033[K");
     write_text(text);
+}
+
+static void write_nodes(void)
+{
+    panel_line(20, "Nodes: ");
+    write_long(node_count);
 }
 
 static void move_text(const Move *m, char *text)
@@ -1070,8 +1120,7 @@ static void draw_panel(void)
     write_text(tip_move);
     panel_line(19, "Search depth: ");
     write_number(completed_depth);
-    panel_line(20, "Nodes: ");
-    write_long(node_count);
+    write_nodes();
     panel_line(22, "Wins: ");
     write_number(wins);
     panel_line(23, "Losses: ");
@@ -1179,9 +1228,10 @@ static int poll_abort(void)
 static int poll_search(void)
 {
     if (poll_abort()) return 1;
-    if (sound_available && !svc_timer_active(THINK_TIMER)) {
-        svc_start_timer(THINK_TIMER, THINK_INTERVAL_MS);
-        snd_tone(1, 2000, 5);
+    /* A search never exceeds NODE_LIMIT nodes, so 16 bits are enough. */
+    if ((unsigned)node_count % NODE_DISPLAY_STEP == 0) {
+        write_nodes();
+        console_flush();
     }
     return 0;
 }
@@ -1249,14 +1299,51 @@ static void play_move(const Move *m)
     draw_panel();
 }
 
+static int at_start(void)
+{
+    int s;
+
+    if (side != WHITE || history_count != 1 || halfclock != 0) return 0;
+    for (s = 0; s < 128; ++s) {
+        if (s & 0x88) {
+            s += 7;
+            continue;
+        }
+        if (board[s] != start_piece(s)) return 0;
+    }
+    return 1;
+}
+
+/* The tip for the start position is a random one of e2-e4, d2-d4, g1-f3 and
+   b1-c3, without a search. Returns 0 for any other position. */
+static int opening_tip(Move *choice)
+{
+    static const unsigned char openings[4][2] = {
+        {20, 52}, {19, 51}, {6, 37}, {1, 34}
+    };
+    int i, pick, from, to;
+
+    if (!at_start()) return 0;
+    pick = (int)(svc_random_u16() & 3);
+    from = openings[pick][0];
+    to = openings[pick][1];
+    generate_moves(0);
+    for (i = 0; i < move_count[0]; ++i)
+        if (moves[0][i].from == from && moves[0][i].to == to) {
+            memcpy(choice, &moves[0][i], sizeof(Move));
+            completed_depth = node_count = 0;
+            return 1;
+        }
+    return 0;
+}
+
 static void show_tip(void)
 {
     Move m;
 
     message = "Thinking about a tip... Q or ESC quits during search.";
     draw_panel();
-    start_thinking();
-    if (!choose_tip(&m, level_depth(level))) {
+    if (!opening_tip(&m) && !choose_tip(&m, level_depth(level))) {
         if (!quit_requested) {
             search_pip();
             message = engine_failed ? "ERROR: tip search failed." : "No legal tip.";
@@ -1652,8 +1739,8 @@ int main(void)
         if (side == BLACK && !game_over) {
             if (poll_abort()) continue;
             draw_panel();
-            start_thinking();
-            if (choose_move(&m, level_depth(level)) && !quit_requested) {
+            if ((opening_reply(&m) || choose_move(&m, level_depth(level)))
+                && !quit_requested) {
                 search_pip();
                 play_move(&m);
             } else if (!quit_requested) {

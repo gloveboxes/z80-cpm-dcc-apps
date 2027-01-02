@@ -35,11 +35,10 @@ match the board) is ignored and a new game starts. The file is written with
 CP/M BDOS sequential-record calls rather than stdio, which would add about
 6 KB of runtime to the program.
 
-A 2000 Hz, 5 ms speaker pip sounds every 10 seconds during CPU and tip
-searches while calculation continues. A 2000 Hz, 50 ms pip signals that
-the search has finished. The timer and cancellation keys are checked every
-50 search nodes.
-The game runs silently when the speaker is unavailable.
+During CPU and tip searches, the Nodes count in the side panel updates every
+250 nodes. A 2000 Hz, 50 ms speaker pip signals that the search has finished. The
+timer and cancellation keys are checked every 50 search nodes. The game runs
+silently when the speaker is unavailable.
 
 The CPU and tips use the same iterative-deepening alpha-beta **minimax**
 engine, with capture/promotion move ordering, material values and positional
@@ -63,6 +62,11 @@ move costs 1.2 pawns unless it castles or answers a check, and developing a
 knight or bishop from the back rank, or pushing a d/e pawn from its start
 square, gains 0.3 pawns. This only reorders near-equal moves; a king move still
 wins when the alternatives are clearly worse. The CPU's own moves are unbiased.
+
+The CPU's answer to White's first move comes from a small built-in table, and
+a tip before that move is a random one of e2-e4, d2-d4, g1-f3 and b1-c3. Both
+appear at once at every level (the panel shows search depth 0). All later
+moves and tips are searched.
 
 Q, Ctrl-C and a lone Escape stop either search, with the simulated position
 restored, and then show the save-and-quit prompt; choosing Escape there resumes
@@ -150,7 +154,7 @@ It runs:
 - The actual game binary in the repository Z80 core: levels 1–3, stack usage,
   exact ANSI/numeric output, all byte values, buffer boundaries, drawing-time
   input, human/CPU turns, non-mutating tips, all four keyboard promotions,
-  nonblocking thinking pips, Escape, replay and quit.
+  the live node counter, Escape, replay and quit.
 - Save prompt (save, discard, resume), a save/restore round trip after real
   moves, write-failure handling and corrupt-file rejection against an
   in-memory CP/M file.
